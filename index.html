@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TSUBAKI 椿 — Kagerō City</title>
+<style>
+  :root {
+    --ink:#060a12; --paper:#e3fbff; --red:#ff2a4b; --gold:#fcee0a; --cyan:#00f0ff;
+    --mono:ui-monospace,Consolas,monospace;
+    --cut:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);
+    --grid:repeating-linear-gradient(0deg,#6fcaff08 0 1px,transparent 1px 4px),
+      linear-gradient(#1fa8c70c 1px,transparent 1px) 0 0/36px 36px,
+      linear-gradient(90deg,#1fa8c70c 1px,transparent 1px) 0 0/36px 36px;
+  }
+  * { box-sizing:border-box; scrollbar-color:#278698 var(--ink); }
+  html,body { margin:0; height:100%; overflow:hidden; background:#03060b; color:var(--paper);
+    font-family:"Rajdhani","Bahnschrift","DIN Condensed","Segoe UI","Noto Sans CJK JP",sans-serif; }
+  #wrap { width:100vw; height:100vh; display:grid; place-items:center; }
+  #stage { width:min(100vw,160vh); aspect-ratio:16/10; position:relative; container-type:inline-size; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  #gl { background:var(--ink); }
+  #game { cursor:crosshair; }
+  .overlay { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:safe center;
+    align-items:center; overflow:auto; text-align:center; padding:3cqw;
+    background:var(--grid),linear-gradient(115deg,#02070efc,#06131bed 55%,#120916fa); }
+  .overlay.hidden,[hidden] { display:none!important; }
+  .overlay > * { flex-shrink:0; }
+  .sys,.sub,label,.credit,#shopYen,.rankname,.readout { font:600 clamp(10px,1.1cqw,17px) var(--mono);
+    color:var(--cyan); letter-spacing:.07em; text-transform:uppercase; }
+  .sys { display:flex; align-items:center; gap:1em; margin:0 0 1.8em; }
+  .sys::before { content:""; display:inline-block; width:42px; height:10px; transform:skew(-30deg);
+    background:repeating-linear-gradient(90deg,var(--red) 0 5px,transparent 5px 8px); }
+  #title { align-items:flex-start; padding:4cqw 6cqw; text-align:left;
+    background:var(--grid),linear-gradient(90deg,#040810 4%,#050b15f7 29%,#060a15db 49%,#03091340 73%,#0308111a),
+      linear-gradient(0deg,#02050cbf,transparent 25%,transparent 80%,#040813bd),url("shots/hanamachi-clinic.jpg") right center/auto 100% no-repeat,#040810; }
+  .brand { display:flex; align-items:center; gap:1.2cqw; line-height:1; transform:skew(-7deg); }
+  .kanji,h1 { margin:0; font-size:clamp(42px,7.5cqw,154px); font-weight:950; line-height:1.08; color:var(--gold);
+    text-shadow:-1.5px 1px var(--red),1px -1px #00f0ffb0; }
+  h1 { letter-spacing:-.06em; }
+  .kanji { color:var(--red); font-size:clamp(38px,6.6cqw,132px); text-shadow:1px 0 var(--cyan),0 0 25px #ff2a4b4d; }
+  .sub { margin:.65em 0 1.8em; color:var(--red); line-height:1.5; }
+  .brief { max-width:62ch; color:#c5d7df; font-size:clamp(12px,1.34cqw,22px); line-height:1.54; margin:0 0 1.45em; }
+  #title .brief { width:48cqw; max-width:none; padding-left:1.15em; border-left:2px solid var(--red); }
+  .brief b { color:var(--paper); }
+  #title label { display:flex; gap:.7em; align-items:center; flex-wrap:wrap; }
+  #slot { color:var(--paper); background:#0b1723; font:inherit; border:1px solid #246173;
+    padding:.6em; max-width:100%; min-width:15em; outline-offset:3px; }
+  #slot:focus-visible { outline:2px solid var(--cyan); }
+  .actions { display:flex; flex-wrap:wrap; justify-content:center; gap:1em; margin-top:1.4em; }
+  #title .actions { justify-content:flex-start; }
+  button { position:relative; cursor:pointer; font-family:inherit;
+    font-size:clamp(12px,1.4cqw,22px); font-weight:800; text-transform:uppercase; letter-spacing:.065em;
+    color:var(--cyan); background:#0a2935; border:1px solid currentColor; clip-path:var(--cut); padding:.78em 1.6em;
+    transition:color .14s,background .14s,box-shadow .14s; }
+  #startBtn,#roamBtn,#deadBtn { background:var(--gold); color:var(--ink); border-color:var(--gold); }
+  #contBtn { color:#061119; background:var(--cyan); border-color:var(--cyan); }
+  button:is(:hover,:focus-visible),#stage button:is(:hover,:focus-visible) {
+    background:var(--red); color:white; border-color:white; box-shadow:inset 0 0 14px #ffc4cf66; text-shadow:0 0 8px #fff8; }
+  button:focus-visible { outline:3px solid white; outline-offset:-5px; }
+  button:disabled { opacity:.48; pointer-events:none; }
+  .credit { color:#87a0b0; font-size:clamp(9px,.88cqw,14px); margin:2.2em 0 0; letter-spacing:0; line-height:1.5; }
+  .readout { position:absolute; right:4%; top:6%; border-top:2px solid currentColor; padding-top:7px; }
+  .rank { margin:.1em 0; color:var(--gold); font-size:clamp(44px,7cqw,132px); font-weight:900; line-height:1.1;
+    text-shadow:2px 0 var(--red),-1px 1px var(--cyan); }
+  .rankname,dialog h2 { margin:0 0 1em; font:900 clamp(18px,2.5cqw,42px) "Bahnschrift","Segoe UI",sans-serif;
+    letter-spacing:.04em; color:var(--cyan); text-transform:uppercase; }
+  #dead .rankname { color:var(--red); }
+  table.stats,#shopList,dialog { background:var(--grid),rgba(8,12,22,.94); border:1px solid #247080;
+    box-shadow:0 0 24px #00f0ff12; clip-path:var(--cut); }
+  table.stats { border-collapse:collapse; font:600 clamp(11px,1.28cqw,19px) var(--mono); text-transform:uppercase; width:42cqw; }
+  table.stats td { padding:.39em 1.3em; text-align:left; border-bottom:1px solid #173045; }
+  table.stats td:last-child { text-align:right; color:var(--gold); }
+  #shopYen { margin-bottom:1em; color:var(--gold); }
+  #shopList { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:.6em 1.3em; align-items:center; text-align:left;
+    width:78cqw; max-height:37cqw; overflow:auto; padding:1.3em 1.6em; margin-bottom:1.3em; font-size:clamp(12px,1.36cqw,20px); }
+  #shopList > span:first-child,#shopList > span:nth-child(3n+1) { font-weight:650; }
+  #shopList small { line-height:1.4; margin-top:3px; }
+  #shopList .price { font:600 .95em var(--mono); color:var(--gold); text-align:right; }
+  #shopList button { font-size:.93em; padding:.48em 1.3em; }
+  #shopList .owned { color:#8096aa; }
+  dialog { color:var(--paper); padding:2.6em; max-width:94vw; max-height:92vh; }
+  dialog::backdrop { background:#030710f5; }
+  .keys { display:grid; grid-template-columns:repeat(2,auto); gap:.7em 2.4em; margin-bottom:1.7em;
+    font-size:clamp(12px,1.25cqw,19px); color:#c7e3eb; }
+  kbd { display:inline-block; min-width:1.9em; padding:.24em .48em; margin-right:.35em; color:var(--cyan);
+    background:#0b2835; font:600 .94em var(--mono); border:1px solid #235e72; text-align:center; }
+  #saveStatus { position:absolute; left:50%; transform:translateX(-50%); bottom:1%; text-align:center;
+    max-width:36%; color:var(--cyan); font:600 clamp(10px,1.1cqw,16px) var(--mono); text-transform:uppercase;
+    background:#050d19ed; clip-path:var(--cut); pointer-events:none; }
+  #saveStatus:not(:empty) { padding:.55em 1.5em; border-bottom:1px solid currentColor; }
+  #title.hidden ~ #saveStatus { top:1%; bottom:auto; }
+  #saveStatus.failed { color:#ff6b80; }
+  @container (max-width:760px) {
+    #title .brief { width:85cqw; background:#040a13cc; }
+    .readout { display:none; }
+    .keys { grid-template-columns:1fr; }
+    #shopList { width:94cqw; gap:.6em; padding:1em; }
+    table.stats { width:74cqw; }
+    .actions { gap:.6em; }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="gl" width="1024" height="640"></canvas>
+    <canvas id="game" width="1024" height="640"></canvas>
+
+    <div id="title" class="overlay">
+      <div class="sys">SYS // KAGERŌ-OS</div>
+      <div class="readout">OPTICS v2.77</div>
+      <div class="brand"><span class="kanji">椿</span><h1>TSUBAKI</h1></div>
+      <p class="sub">Open-world contract killer · Kagerō City · always night</p>
+      <p class="brief">
+        They call you <b>Tsubaki</b> — the camellia, the flower that falls all at once.<br>
+        Five names, and a city of neon and rain where the sun never comes up: an old town, new towers, a port, suburbs, farms and woods.
+        Follow the <b>story</b>, or take bounties, courier runs, races and hideouts on the side. Tattoo masters ink <b>spells</b> into your skin; the rarest must be earned. Steal a car, or <b>climb</b> anything and cross by the rooftops. Work with a <b>blade</b>, a <b>suppressed pistol</b>, or whatever the arms dealer in Hanamachi will sell you.
+        Stay in the dark and nobody calls the police. Get loud, and the whole city hears.
+      </p>
+      <label>Save slot &nbsp;<select id="slot"></select></label>
+      <div class="actions">
+        <button id="contBtn" hidden>Continue 続き</button>
+        <button id="startBtn">Begin 開始</button>
+        <button id="helpBtn">Controls</button>
+      </div>
+      <p class="credit">Character models and animations by Quaternius (CC0) · surface textures and street props from Poly Haven (CC0)</p>
+    </div>
+
+    <dialog id="controls" aria-labelledby="helpTitle">
+      <h2 id="helpTitle">操作 &nbsp; Controls</h2>
+      <div class="keys">
+        <span><kbd>WASD</kbd> Walk / accelerate, reverse, steer</span>
+        <span><kbd>Mouse</kbd> or <kbd>Arrows</kbd> Look around</span>
+        <span><kbd>Shift</kbd> Run / release wall</span>
+        <span><kbd>C</kbd> Toggle crouch</span>
+        <span><kbd>Space</kbd> Jump / hold to climb / brake</span>
+        <span><kbd>W S</kbd> Climb up / down · A D sideways</span>
+        <span><kbd>Click</kbd> Draw / attack · right-click aim</span>
+        <span><kbd>H</kbd> Draw / holster · <kbd>R</kbd> Reload</span>
+        <span><kbd>1–5</kbd> or wheel · Switch weapons</span>
+        <span><kbd>V</kbd> Blade / drop from above</span>
+        <span><kbd>E</kbd> Jobs, cars, shops, rest, vending</span>
+        <span><kbd>F</kbd> Drag / release · <kbd>Q</kbd> Toss coin</span>
+        <span><kbd>Z T G B Y</kbd> or <kbd>6–0</kbd> Cast spells</span>
+        <span><kbd>X</kbd> Focus · <kbd>U</kbd> Change view</span>
+        <span><kbd>M</kbd> City map · <kbd>J</kbd> Journal</span>
+        <span><kbd>Tab</kbd> Cycle contract on map</span>
+        <span><kbd>Backspace</kbd> Abandon job</span>
+        <span><kbd>N</kbd> Mute · <kbd>K</kbd> Save</span>
+        <span><kbd>P</kbd> or <kbd>Esc</kbd> Pause / close overlay</span>
+        <span><kbd>L</kbd> Save and exit while paused</span>
+      </div>
+      <form method="dialog"><button>Close</button></form>
+    </dialog>
+    <div id="shop" class="overlay hidden">
+      <div class="sys">取引 // VENDOR</div>
+      <p class="rankname">黒猫  KURONEKO ARMS</p>
+      <p class="brief" id="shopYen"></p>
+      <div id="shopList"></div>
+      <button id="shopClose">Leave</button>
+    </div>
+
+    <div id="dead" class="overlay hidden">
+      <div class="sys">SYS // SIGNAL LOST</div>
+      <p class="rank" style="color:var(--red)">散</p>
+      <p class="rankname">CHIRU — FALLEN</p>
+      <p class="brief">The camellia falls all at once. Somebody drags you out of the gutter before the police arrive.</p>
+      <button id="deadBtn">Get up 起きる</button>
+    </div>
+
+    <div id="end" class="overlay hidden">
+      <div class="sys">記録 // CONTRACT REPORT</div>
+      <p class="rank" id="endKanji"></p>
+      <p class="rankname" id="endTitle"></p>
+      <p class="brief" id="endText"></p>
+      <table class="stats" id="endStats"></table>
+      <div class="actions"><button id="roamBtn">Keep roaming</button><button id="againBtn">New game</button></div>
+    </div>
+    <div id="saveStatus" role="status"></div>
+  </div>
+</div>
+<script src="js/world.js"></script>
+<script src="js/city.js"></script>
+<script src="js/sites.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/npc.js"></script>
+<script src="js/civ.js"></script>
+<script src="js/player.js"></script>
+<script src="js/vehicles.js"></script>
+<script src="js/tiles.js"></script>
+<script src="js/gl.js"></script>
+<script src="js/tex_data.js"></script>
+<script src="js/textures.js"></script>
+<script src="js/city3d.js"></script>
+<script src="js/models.js"></script>
+<script src="js/people_data.js"></script>
+<script src="js/people.js"></script>
+<script src="js/props_data.js"></script>
+<script src="js/props.js"></script>
+<script src="js/render.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/quests.js"></script>
+<script src="js/magic.js"></script>
+<script src="js/saves.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
