@@ -215,7 +215,7 @@ void main(){
   }
   if (mat > 2.5 && mat < 3.5) S += lm * 1.2 * pow(max(1.0 - abs(dot(normalize(n + vec3(0.0, 0.35, 0.0)), v) - 0.55) * 2.2, 0.0), 6.0); // the band of light that sits across a head of hair
   // the street's own light catching the edge of a figure, which is what picks people out of the dark
-  float fr = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+  float fr = pow(clamp(1.0 - dot(n, v), 0.0, 1.0), 3.0); // (clamped: looking dead square at a surface, rounding can take it just below 0, and one such pixel comes out of the glow as a black square)
   vec3 rim = (min(lm, vec3(0.9)) * 0.8 + sky(reflect(-v, n)) * 1.2 + vec3(0.02, 0.025, 0.04)) * fr * (mat < 0.5 ? 0.4 : mat < 1.5 ? 0.14 + 0.4 * wet : 0.45);
   vec3 c = alb * L + alb * em + S * glz + rim + inkGlow;
   if (mat < 0.5) c += alb * min(lm, vec3(0.9)) * vec3(0.5, 0.16, 0.1) * (1.0 - max(dot(n, v), 0.0)) * 0.32;  // light getting a little way into skin
@@ -400,7 +400,7 @@ void main(){
     base = mix(base, base * vec3(0.5, 0.44, 0.36), dirt) * (0.75 + 0.25 * run);                                   // and the casing is filthy
   }
   // everything is wet: the sky and the street lights slide along surfaces seen at a glancing angle, most of all on paintwork
-  float gloss = (vGloss > 1.5 ? 1.5 : 0.2 + 0.7 * vGloss) * solid * (1.0 - 0.8 * mud) * (1.0 - lining), fr = pow(1.0 - max(dot(n, v), 0.0), vGloss > 1.5 ? 2.2 : 4.0);
+  float gloss = (vGloss > 1.5 ? 1.5 : 0.2 + 0.7 * vGloss) * solid * (1.0 - 0.8 * mud) * (1.0 - lining), fr = pow(clamp(1.0 - dot(n, v), 0.0, 1.0), vGloss > 1.5 ? 2.2 : 4.0);
   vec3 rv = reflect(-v, n), env = lm * 0.55;
   if (vGloss > 0.5) {                                                  // paint and glass show the lit street around them, and beads of rain
     env = texture(uLM, (vPos.xz + rv.xz * 80.0) / uWorld).rgb * (0.9 + 0.5 * max(-rv.y, 0.0)) + lm * 0.25;
@@ -411,12 +411,12 @@ void main(){
   if (vGloss > 1.5 && uCab.w > 0.5) inside = cabin(vObj, normalize(transpose(mat3(uModel)) * dir) + 1e-5, dir / dist, lm) * (1.0 - fr) * 0.8; // car glass is a window, not a black panel
   vec3 c = base * L + base * em + t.rgb * glow + (S + (env + sky(rv) * 2.5) * fr) * gloss + inside;
   if (uWet > 0.0) {
-    float fres = 0.05 + 0.95 * pow(1.0 - max(-dir.y / dist, 0.0), 3.0);
+    float fres = 0.05 + 0.95 * pow(clamp(1.0 + dir.y / dist, 0.0, 1.0), 3.0);
     float puddle = smoothstep(0.405, 0.575, noise(vPos.xz * 0.011) * 0.7 + noise(vPos.xz * 0.05) * 0.3);
     float paved = max(1.0 - smoothstep(0.01, 0.07, t.g - max(t.r, t.b)), water);
     puddle = max(puddle, water);
     float k = uWet * paved * (0.085 + 0.915 * puddle) * fres * mix(1.0, 1.3 - gRough, gK * (1.0 - puddle) * 0.8), rip = 0.0; // rough tarmac holds less of a reflection than the water lying on it
-    k = mix(k, 0.04 + 0.96 * pow(1.0 - max(dot(v, gN), 0.0), 5.0), water);                              // open water mirrors almost everything at a low angle and almost nothing straight down
+    k = mix(k, 0.04 + 0.96 * pow(clamp(1.0 - dot(v, gN), 0.0, 1.0), 5.0), water);                              // open water mirrors almost everything at a low angle and almost nothing straight down
     for (int i = 0; i < 2; i++) { // rings spreading where drops land in the puddles
       vec2 g = vPos.xz * (0.11 + 0.07 * float(i)) + float(i) * 17.3, id = floor(g), f = fract(g) - 0.5 + (vec2(hash(id + 1.7), hash(id + 5.3)) - 0.5) * 0.5;
       float tt = fract(uTime * (0.8 + 0.5 * hash(id)) + hash(id + 3.1));
@@ -745,7 +745,7 @@ void main(){
           else if (h2 < 0.48 && q.y > fract(h2 * 13.0) * 0.5) inside = mix(inside, (lit ? lamp * 0.25 : vec3(0.03)) * vec3(0.8, 0.8, 0.75), mix(0.62, step(fract(q.y * 16.0), 0.62), fineR));
         }
         inside *= 1.0 - 0.3 * smoothstep(0.9, 1.0, q.y);                                                           // the head of the opening shades the top of the pane
-        float fres = 0.05 + 0.95 * pow(1.0 - max(dot(-V, n), 0.0), 5.0);
+        float fres = 0.05 + 0.95 * pow(clamp(1.0 + dot(V, n), 0.0, 1.0), 5.0);
         vec3 R = reflect(V, n);
         vec3 refl = (sky(R) * 2.5 + texture(uLM, (vPos.xz + R.xz * 70.0) / uWorld).rgb * 0.45 + lmc * 0.06) * mix(0.87, 0.75 + 0.25 * noise(vec2(u * 40.0, v * 6.0 - uTime * 0.3)), fine); // the lit street and the sky in the glass, rain running down it
         gc = mix(inside * (1.0 - fres * 0.85) + refl * (0.18 + fres*0.8), frameC, frame);
