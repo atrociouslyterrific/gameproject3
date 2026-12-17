@@ -95,13 +95,13 @@
     for (let o = 0; o < eyes.length; o += 32) { const y = dv.getFloat32(o + 4, true), z = dv.getFloat32(o + 8, true); y0 = Math.min(y0, y); y1 = Math.max(y1, y); ez = Math.max(ez, z); }
     const ey = (y0 + y1) / 2, top = f.height, a = J.upperarm_l * 16, armY = -(ibm[a + 4] * ibm[a + 12] + ibm[a + 5] * ibm[a + 13] + ibm[a + 6] * ibm[a + 14]);
     FIG[k] = {
-      t, ibm, corr: f32(f.corr), fit: f.fit, fitv: new Float32Array([f.fit.collar, f.fit.waist, f.fit.ankle, f.fit.wrist]), fit3: new Float32Array([armY, f.fit.knee, f.fit.shoulder, 0]),
+      t, ibm, corr: f32(f.corr), fit: f.fit, fitv: new Float32Array([f.fit.collar, f.fit.waist, f.fit.ankle, f.fit.wrist]), fit3: new Float32Array([armY, f.fit.knee, f.fit.shoulder, ey]),
       body: G.charMesh(bytes(f.parts.body.v), u16(f.parts.body.i)), fine: fineMesh(bytes(f.parts.body.v), u16(f.parts.body.i)), eyes: G.charMesh(eyes, u16(f.parts.eyes.i)), brows: part(f.parts.brows), hip: t[J.pelvis * 3 + 1] / D.srcHip,
       acc: {
         glasses: shapes().plate([0.034, ey - 0.002, ez + 0.013], [0.027, 0.019], 0.0028).plate([-0.034, ey - 0.002, ez + 0.013], [0.027, 0.019], 0.0028) // two lenses, the bridge between them, and arms back to the ears
           .box([0, ey + 0.008, ez + 0.013], [0.009, 0.0032, 0.0028]).box([0.0625, ey + 0.009, ez + 0.01], [0.0035, 0.0045, 0.005]).box([-0.0625, ey + 0.009, ez + 0.01], [0.0035, 0.0045, 0.005])
           .box([0.0645, ey + 0.009, ez - 0.048], [0.0018, 0.003, 0.056]).box([-0.0645, ey + 0.009, ez - 0.048], [0.0018, 0.003, 0.056]).done(J.Head),
-        visor: shapes().box([0, ey + 0.002, ez + 0.011], [0.076, 0.013, 0.014]).box([0.072, ey + 0.002, ez - 0.032], [0.006, 0.009, 0.044]).box([-0.072, ey + 0.002, ez - 0.032], [0.006, 0.009, 0.044]).done(J.Head),
+        visor: shapes().box([0, ey + 0.002, ez + 0.011], [0.074, 0.009, 0.013]).box([0.041, ey - 0.011, ez + 0.009], [0.022, 0.003, 0.011]).box([0.072, ey + 0.002, ez - 0.032], [0.006, 0.009, 0.044]).box([-0.072, ey + 0.002, ez - 0.032], [0.006, 0.009, 0.044]).done(J.Head),
         optics: shapes().plate([0.032, ey, ez + 0.015], [0.024, 0.013], 0.004, 16, 4).plate([-0.032, ey, ez + 0.015], [0.024, 0.013], 0.004, 16, 4)
           .box([0, ey + 0.003, ez + 0.014], [0.012, 0.004, 0.004]).box([0.064, ey + 0.003, ez - 0.032], [0.004, 0.006, 0.048]).box([-0.064, ey + 0.003, ez - 0.032], [0.004, 0.006, 0.048]).done(J.Head),
         mask: shapes().box([0, ey - 0.056, ez + 0.012], [0.048, 0.026, 0.024]).box([0.048, ey - 0.056, ez - 0.012], [0.011, 0.018, 0.022]).box([-0.048, ey - 0.056, ez - 0.012], [0.011, 0.018, 0.022]).done(J.Head),
@@ -198,7 +198,13 @@
     sample(CLIP[o.base.clip], o.base.t, o.base.loop, qa, ha);
     if (o.prev && o.prev.w > 0.01) { sample(CLIP[o.prev.clip], o.prev.t, o.prev.loop, qb, hb); blend(qa, qb, o.prev.w, 0, N); for (let e = 0; e < 3; e++) ha[e] += (hb[e] - ha[e]) * o.prev.w; }
     if (o.upper && o.upper.w > 0.01) { sample(CLIP[o.upper.clip], o.upper.t, o.upper.loop, qb, hb); blend(qa, qb, o.upper.w, UPPER[0], UPPER[1]); }
-    if (o.fingers) { sample(CLIP[o.fingers.clip], o.fingers.t || 0, false, qb, hb); blend(qa, qb, 1, J.index_01_l, J.thumb_04_leaf_l + 1); blend(qa, qb, 1, J.index_01_r, J.thumb_04_leaf_r + 1); } // fingers?: { clip, t } — the fingers alone, taken from another clip (closed as on a grip, say) whatever the arms are doing
+    if (o.fingers) {
+      sample(CLIP[o.fingers.clip], o.fingers.t || 0, false, qb, hb);
+      blend(qa, qb, 1, J.index_01_l, J.thumb_04_leaf_l + 1);
+      // Keep some extension in the trigger finger while the others close.
+      blend(qa, qb, o.fingers.trigger ? 0.46 : 1, J.index_01_r, J.middle_01_r);
+      blend(qa, qb, 1, J.middle_01_r, J.thumb_04_leaf_r + 1);
+    }
     const t = fig.t, c = fig.corr, hs = o.hip ? model(o.hip) : [0, 0, 0];
     hipT = [t[J.pelvis * 3] + ha[0] * fig.hip + hs[0], t[J.pelvis * 3 + 1] + ha[1] * fig.hip + hs[1], t[J.pelvis * 3 + 2] + ha[2] * fig.hip + hs[2]];
     for (let j = 0; j < N; j++) { // local turn of each joint: the clip's rotation carried over to this body's rest pose

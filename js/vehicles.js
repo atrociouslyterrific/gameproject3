@@ -6,11 +6,11 @@
   const pick = a => a[Math.floor(Math.random() * a.length)];
   const TRAFFIC_N = 24;
   const TYPES = {
-    kei:    { name: 'Makigai Pod', len: 36, wid: 19, max: 230, acc: 230, turn: 3.0, hp: 100, cols: ['#e8c818', '#25b8cc', '#d43c5c', '#c8ccd2', '#4c5866'] },
-    sedan:  { name: 'Cyber Sedan', len: 44, wid: 21, max: 280, acc: 260, turn: 2.7, hp: 130, cols: ['#181c26', '#4c5464', '#6e1624', '#162c4a', '#aeb6c2'] },
-    sports: { name: 'Quadra Coupé', len: 44, wid: 21, max: 370, acc: 360, turn: 2.9, hp: 110, cols: ['#c8182e', '#e8c818', '#141720', '#184078', '#127a88'] },
-    taxi:   { name: 'Kagerō Cab', len: 44, wid: 21, max: 270, acc: 240, turn: 2.7, hp: 130, cols: ['#e8b718'] },
-    truck:  { name: 'Cargo Rig', len: 42, wid: 20, max: 210, acc: 190, turn: 2.6, hp: 150, cols: ['#4b5248', '#5e646e', '#7a5230'] },
+    kei:    { name: 'Mame K3', len: 36, wid: 19, max: 230, acc: 230, turn: 3.0, hp: 100, cols: ['#e8c818', '#424f37', '#954627', '#c8ccd2', '#4c5866'] },
+    sedan:  { name: 'Kurogane S80', len: 44, wid: 21, max: 280, acc: 260, turn: 2.7, hp: 130, cols: ['#181c26', '#4c5464', '#b81828', '#162c4a', '#aeb6c2'] },
+    sports: { name: 'Raijin R7', len: 44, wid: 21, max: 370, acc: 360, turn: 2.9, hp: 110, cols: ['#b81828', '#e8c818', '#141720', '#152866', '#127a88'] },
+    taxi:   { name: 'Kagerō Cab', len: 44, wid: 21, max: 270, acc: 240, turn: 2.7, hp: 130, cols: ['#e8c818'] },
+    truck:  { name: 'Kagerō Cargo', len: 42, wid: 20, max: 210, acc: 190, turn: 2.6, hp: 150, cols: ['#4b5248', '#5e646e', '#944821'] },
     police: { name: 'KPD Interceptor', len: 44, wid: 21, max: 330, acc: 330, turn: 2.9, hp: 160, cols: ['#eef4fa'] },
   };
   const makeCar = (type, x, y, ang, mode) => ({ type, t: TYPES[type], x, y, ang, speed: 0, hp: TYPES[type].hp, mode, col: pick(TYPES[type].cols), wps: [], stuckT: 0, creepT: 0, lights: mode !== 'parked', siren: false, cops: 0, noiseT: 0 });

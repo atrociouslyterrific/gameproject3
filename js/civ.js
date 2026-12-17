@@ -2,9 +2,18 @@
 (function () {
   const G = window.G, TS = G.TS, TAU = Math.PI * 2;
   const CIV_N = 70, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  // 4-tier Cyberpunk 2077 civilian fashion: Entropism (drab utility), Kitsch (vivid neon synth-leather), Neokitsch (obsidian/gold/crimson)
-  const SHIRTS = ['#181b24', '#262932', '#3c4238', '#d9284c', '#18a8c4', '#e8c818', '#b832a8', '#e66424', '#26b87c', '#dcdce6', '#563c2e', '#2a3c6a'];
-  const HAIR = ['#121218', '#221814', '#c8d0dc', '#ff2a78', '#00d8f0', '#e8c420', '#9642ff', '#4a2e1e'];
+  // Coordinate outerwear with hair and trim. Tactical uniforms are assigned by role.
+  const SHIRTS = {
+    entropism: ['#434838','#35373e','#594937','#292d37'],
+    kitsch: ['#ef1864','#d6eb19','#07babc','#ff5541','#b828da'],
+    neokitsch: ['#101017','#211928','#151b29','#221924']
+  };
+  const HAIR = {
+    entropism: ['#121218','#221814','#665442','#4a2e1e'],
+    kitsch: ['#ff2a78','#00e8ec','#dcfe23','#ff6247','#9642ff'],
+    neokitsch: ['#c8d0dc','#181526','#dba941','#edeaff']
+  };
+  const sample = list => list[Math.floor(Math.random()*list.length)];
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
   // A random pedestrian tile out of sight of the player (but not too far away).
@@ -19,11 +28,14 @@
     return null;
   }
   function freshCiv(n, pos) {
+    pos = G.npcSpot(pos);
+    const tier=sample(['entropism','entropism','kitsch','kitsch','neokitsch']);
+    delete n._look; delete n._fit;
     const d = D4[Math.floor(Math.random() * 4)];
     return Object.assign(n, G.makeNpc('civ', pos.x, pos.y, {
       r: 8, state: 'walk', dx: d[0], dy: d[1], tx: pos.x, ty: pos.y, speed: 26 + Math.random() * 10,
       offx: (Math.random() - 0.5) * 16, offy: (Math.random() - 0.5) * 16, panicT: 0, calmT: 0, scanT: Math.random(), threat: null,
-      look: { shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)], hair: HAIR[Math.floor(Math.random() * HAIR.length)] },
+      look: { tier, shirt:sample(SHIRTS[tier]), hair:sample(HAIR[tier]) },
     }));
   }
   G.addCiv = pos => { const n = freshCiv({}, pos); G.npcs.push(n); return n; };
@@ -45,7 +57,8 @@
     let c = straight && Math.random() < 0.85 ? straight : opts[Math.floor(Math.random() * opts.length)];
     if (!c) c = G.civTile(tx - n.dx, ty - n.dy) ? [-n.dx, -n.dy] : [0, 0];
     n.dx = c[0]; n.dy = c[1];
-    n.tx = (tx + c[0] + 0.5) * TS + n.offx; n.ty = (ty + c[1] + 0.5) * TS + n.offy;
+    const dest = G.npcSpot({ x:(tx+c[0]+0.5)*TS+n.offx, y:(ty+c[1]+0.5)*TS+n.offy });
+    n.tx = dest.x; n.ty = dest.y;
   }
 
   G.panic = function (n, x, y, witness) {
@@ -83,14 +96,14 @@
         n.scanT = 0.4;
         if (p.armed && !p.car && !p.inBush && !p.dead && (p.z || 0) < 30 && dist(n, p) < 105 && G.los(n.x, n.y, p.x, p.y)) { G.panic(n, p.x, p.y, Math.random() < 0.3); return; } // a drawn weapon clears the pavement, and some will ring the police
         for (const b of G.bodies) {
-          if (b.found || b.hidden || b === p.drag || dist(b, n) > 130 || !G.los(n.x, n.y, b.x, b.y)) continue;
+          if (b.found || b.hidden || b === p.drag || dist(b, n) > 130 || dist(b, n) > G.bodyRange(b) || !G.los(n.x, n.y, b.x, b.y)) continue;
           b.found = true; G.stats.bodies++; G.msg('A passer-by found a body.'); G.panic(n, b.x, b.y, true);
           return;
         }
       }
       const dx = n.tx - n.x, dy = n.ty - n.y, d = Math.hypot(dx, dy), step = n.speed * dt * G.HS;
       if (d <= step + 0.5) pickNext(n);
-      else if (!kerb(n)) { n.x += (dx / d) * step; n.y += (dy / d) * step; n.ang = G.turnTo(n.ang, Math.atan2(dy, dx), 6 * dt); }
+      else if (!kerb(n)) { G.npcStep(n, (dx/d)*step, (dy/d)*step); n.ang = G.turnTo(n.ang, Math.atan2(dy, dx), 6 * dt); }
     } else if (n.state === 'flee') {
       n.calmT -= dt;
       if (n.panicT > 0) {
@@ -101,14 +114,14 @@
       for (const o of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]) { // steer away from the threat, sliding round obstacles
         const a = away + o, nx = n.x + Math.cos(a) * 125 * G.HS * dt, ny = n.y + Math.sin(a) * 125 * G.HS * dt;
         if (!G.free(n.x + Math.cos(a) * 14, n.y + Math.sin(a) * 14, n.r)) continue;
-        n.x = nx; n.y = ny; n.ang = G.turnTo(n.ang, a, 10 * dt);
+        G.npcStep(n, nx-n.x, ny-n.y); n.ang = G.turnTo(n.ang, a, 10 * dt);
         break;
       }
       if (n.calmT <= 0) { // calm down and find the pavement again
         n.state = 'return'; n.path = null;
         const tx = Math.floor(n.x / TS), ty = Math.floor(n.y / TS);
         search: for (let r = 0; r < 12; r++) for (let oy = -r; oy <= r; oy++) for (let ox = -r; ox <= r; ox++)
-          if (G.civTile(tx + ox, ty + oy)) { n.path = G.findPath(n.x, n.y, (tx + ox + 0.5) * TS, (ty + oy + 0.5) * TS, 1500); break search; }
+          if (G.civTile(tx + ox, ty + oy)) { G.npcGoTo(n, (tx + ox + 0.5) * TS, (ty + oy + 0.5) * TS, 1500); break search; }
       }
     } else if (n.state === 'return') {
       if (G.npcFollow(n, dt, n.speed)) { n.state = 'walk'; n.tx = n.x; n.ty = n.y; }

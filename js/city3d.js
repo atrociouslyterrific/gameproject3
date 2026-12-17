@@ -858,6 +858,11 @@
       }
       const cx=x+dx*12,cz=z+dz*12;
       if(propsBy.get(Math.floor(cx/CPX)+','+Math.floor(cz/CPX))?.some(p=>Math.abs(p.x-cx)<18 && Math.abs(p.y-cz)<18)) return;
+      if (!B) {
+        const length = k===T.PLAZA || (corp && roll<.21) ? 0 : 10;
+        for (let u=-length; u<=length; u+=10) G.npcObstacle(cx+dz*u,cz-dx*u,9);
+        return;
+      }
       const point=(u,h,v)=>[cx+dz*u+dx*v,h,cz-dx*u+dz*v];
       const block=(w,y,h,d)=>B.box(...point(-w,y,-d),...point(w,h,d),0);
       if(k===T.PLAZA || (corp && roll<.21)) {
@@ -1000,6 +1005,7 @@
 
   // Details on and around one building — awnings, balconies, air conditioners, drain pipes, water tanks, things left out on
   // the pavement. Built with the chunk the building stands in, so only the neighbourhood you are in pays for them.
+  G.dumpsters = new Map(); // Buildings are stable keys across chunk eviction and rebuild.
   let INST = null; // the scanned props of the chunk being built (see props.js); null when none can be placed
   const HS = G.HS || 1; // people's scale (world.js): the scanned props were packed at the old size, so all but the street-lamp post are brought down to it
   const prop = (name, x, y, z, fx, fz, s = 1) => !!(INST && G.Props && G.Props.add(INST, name, x, y, z, fx, fz, name === 'lamp_post' ? s : s * HS));
@@ -1379,6 +1385,7 @@
         const BAGS = [[0.025, 0.025, 0.03], [0.03, 0.03, 0.035], [0.5, 0.52, 0.55], [0.1, 0.16, 0.3]];
         const zd = Z0 + 12 + r() * (Z1 - Z0 - 56), dc = rgb(pick(['#1f4a36', '#243a5a', '#3a3d44', '#5a2a22'], r()));
         Wb.col(dc); Wb.box(X1 + 0.6, 2, zd, X1 + 13.5, 15, zd + 26);                                   // the dumpster, lid thrown back against the wall
+        G.dumpsters.set(b, { x: X1 + 7, y: zd + 13, hw: 6.5, hd: 13 });
         Wb.col(dim(dc, 0.7)); Wb.box(X1 + 0.6, 15, zd - 0.4, X1 + 1.8, 28, zd + 26.4); Wb.box(X1 + 13.5, 12.5, zd - 0.6, X1 + 14.4, 15.4, zd + 26.6);
         for (const z of [zd + 6.5, zd + 13, zd + 19.5]) Wb.box(X1 + 13.5, 3, z - 0.4, X1 + 13.9, 12.5, z + 0.4);
         Wb.col([0.02, 0.02, 0.025]); for (const [ox, oz] of [[2.5, 2], [11.5, 2], [2.5, 24], [11.5, 24]]) Wb.tube(X1 + ox, 1.2, zd + oz - 0.6, X1 + ox, 1.2, zd + oz + 0.6, 1.3, 1.3, 6);
@@ -1474,6 +1481,7 @@
     for (let tx = 9; tx < W - 6; tx += 9) {
       if (!SWK(tx, sy - 1)) { last = null; continue; }
       const x = tx * TS + 16, z = (sy - 1) * TS + 27;
+      G.npcObstacle(x,z);
       addProp({ type: 'pole', x, y: z, ns: false });
       if (last !== null && x - last < 330) addProp({ type: 'wire', x: (x + last) / 2, y: z, x0: last, z0: z, x1: x, z1: z });
       last = x;
@@ -1484,6 +1492,7 @@
     for (let ty = 12; ty < H - 6; ty += 9) {
       if (!SWK(ax - 1, ty)) { last = null; continue; }
       const x = (ax - 1) * TS + 27, z = ty * TS + 16;
+      G.npcObstacle(x,z);
       addProp({ type: 'pole', x, y: z, ns: true });
       if (last !== null && z - last < 330) addProp({ type: 'wire', x, y: (z + last) / 2, x0: x, z0: last, x1: x, z1: z });
       last = z;
@@ -1494,21 +1503,276 @@
     for (const [cx, cy, sx, sz] of [[ax - 1, sy - 1, 1, 1], [ax + 4, sy - 1, -1, 1], [ax - 1, sy + 4, 1, -1], [ax + 4, sy + 4, -1, -1]]) {
       if (!SWK(cx, cy)) continue;
       const x = cx * TS + 16 + sx * 11, z = cy * TS + 16 + sz * 11;
+      G.npcObstacle(x,z);
       addProp({ type: 'signal', x, y: z, sx, sz, go, off: G.signal ? G.signal(ax, sy, 0).off : 0 });
       deco.push({ x, y: z, r: 60, col: go ? [1, 0.2, 0.15] : [0.15, 1, 0.5], k: 0.25 });
     }
   }
 
-  // the sea around the city
-  const sea = layer('white').col(rgb('#12384f')), far = 9000, WX = W * TS, WZ = NCY * CPX;
+  // Establish curb footprints once, before NPCs spawn and before any
+  // geometry streams in. Unloading a chunk must not change walking routes.
+  for (let y=0; y<H; y++) for (let x=0; x<W; x++) {
+    const k=G.tile(x,y);
+    if (k===T.SIDEWALK || k===T.PLAZA || k===T.ASPHALT) curb(null,null,x,y,k);
+  }
+
+  // ------------------------------------------------------------ the sea around the city
+  // Drawn with the wet ground, so it is the same water as the harbour's and mirrors what stands in it (the shader takes everything past the edge of the map for open water).
+  const sea = new Batch(24).col(rgb('#12384f')), far = 9000, WX = W * TS, WZ = NCY * CPX;
   sea.quad(-far, -0.5, -far, 0, -0.5, -far, 0, -0.5, WZ + far, -far, -0.5, WZ + far, 0, 1, 0);
   sea.quad(WX, -0.5, -far, WX + far, -0.5, -far, WX + far, -0.5, WZ + far, WX, -0.5, WZ + far, 0, 1, 0);
   sea.quad(0, -0.5, -far, WX, -0.5, -far, WX, -0.5, 0, 0, -0.5, 0, 0, 1, 0);
   sea.quad(0, -0.5, WZ, WX, -0.5, WZ, WX, -0.5, WZ + far, 0, -0.5, WZ + far, 0, 1, 0);
+  G.sea = G.mesh(sea);
+
+  // ------------------------------------------------------------ the megabuildings beyond the map
+  // Three rows of colossal towers stand in that water all round the city, 250 to 3,400 units past its edge. They are real and
+  // stay where they are, so they slide past one another as you move; but they are scenery, and nothing here is in G.buildings,
+  // the height map or the tile map. All of them are one mesh with one picture, drawn in one go.
+  G.skyline = (function () {
+    const rs = G.rng(8821), K = new Batch(262144), lerp = (a, b, t) => a + (b - a) * t;
+    const HULL = [0.05, 0.061, 0.088], RIB = [0.03, 0.037, 0.056], STEEL = [0.09, 0.11, 0.15], ROOF = [0.026, 0.032, 0.048], GLASS = [0.92, 0.95, 1], LAMP = [1, 0.66, 0.32], RED = [1, 0.08, 0.07];
+    const TUBES = [[0, 0.86, 1], [1, 0.12, 0.36], [1, 0.55, 0.1], [0.5, 0.3, 1], [0.1, 0.95, 0.72]];
+
+    // The picture: three kinds of lit wall, 64 storeys high and 256 pixels wide, then four advertisements one above another.
+    const PX = 1024, PLAIN = [1019.5 / PX, 6 / PX]; // PLAIN: a spot of plain white, for everything that is only a colour
+    const tex = makeTex(PX, PX, (g, mg) => {
+      g.fillStyle = '#05070c'; g.fillRect(0, 0, PX, PX);
+      [ // bays across, the window in its bay (width, height, pixels down), share of floors with nobody in, share of windows lit, how far a lit stretch runs, brightness, colours
+        { wall: '#0c121c', rib: '#05080e', bays: 14, w: 0.78, h: 8, y: 5, empty: 0.28, lit: 0.13, run: 8, k: 150, pal: ['#cfe3ff', '#a8d0ff', '#cfe3ff', '#ffe2b4', '#63dcf2'] }, // offices: a stretch of a floor at a time
+        { wall: '#12141c', rib: '#080a10', bays: 16, w: 0.52, h: 8, y: 5, empty: 0.06, lit: 0.27, run: 1, k: 160, pal: ['#ffc37a', '#ffd9a0', '#ffb056', '#ffe9c8', '#8fd8ff', '#ff7a9a'] }, // homes: one here, one there
+        { wall: '#080b13', rib: '#04060b', bays: 10, w: 0.4, h: 13, y: 2, empty: 0.34, lit: 0.17, run: 3, k: 135, pal: ['#8fc4ff', '#5fdcff', '#b9c8ff', '#ffcf92'] }, // corporate monoliths: tall slots, mostly dark
+      ].forEach((s, i) => {
+        const x0 = i * 256, bw = 256 / s.bays;
+        g.fillStyle = s.wall; g.fillRect(x0, 0, 256, PX);
+        for (let f = 0; f < 64; f++) {
+          const y = f * 16;
+          g.fillStyle = s.rib; g.fillRect(x0, y, 256, 3);
+          if (f % 16 === 0) { g.fillRect(x0, y, 256, 16); g.fillStyle = s.wall; for (let k = 5; k < 16; k += 3) g.fillRect(x0, y + k, 256, 1); continue; } // a plant floor, louvred, every sixteenth
+          const empty = rs() < s.empty;
+          let left = 0, col = '', v = 0;
+          for (let b = 0; b < s.bays; b++) {
+            const x = x0 + b * bw + bw * (1 - s.w) / 2;
+            g.fillStyle = s.rib; g.fillRect(x0 + b * bw, y, 1.5, 16);
+            if (left <= 0 && !empty && rs() < s.lit) { left = 1 + Math.floor(rs() * s.run); col = pick(s.pal, rs()); v = s.k * (0.45 + 0.75 * rs()); }
+            if (left-- > 0) { const q = v * (0.75 + 0.25 * rs()); g.fillStyle = col; g.fillRect(x, y + s.y, bw * s.w, s.h); glow(mg, x, y + s.y, bw * s.w, s.h, q); }
+            else { g.fillStyle = '#0a0f19'; g.fillRect(x, y + s.y, bw * s.w, s.h); }
+          }
+        }
+      });
+      [['陽炎重工', 'KAGERŌ CORP', 'SECTOR 01 // ORBITAL', '#ff1f5a', '#00e8ff', '#0b0817'], ['義眼光学', 'KAGERŌ', 'OPTICS // MK.IV', '#00dcf0', '#fcd80a', '#04121b'],
+        ['仮想網', 'SORA-NET', '24H NEURAL LINK', '#fcd80a', '#ff7b1c', '#120d05'], ['紅蝶夢', 'AKAI SYNTH', 'NIGHT DISTRICT', '#ff2b8a', '#7c4dff', '#110618']].forEach(([jp, en, sub, fg, ac, bg], i) => {
+        g.fillStyle = bg; g.fillRect(768, i * 256, 256, 256);
+        for (const [c, on] of [[g, 0], [mg, 1]]) { // once in colour, once for how brightly it shines
+          const ink = (col, v) => on ? `rgb(${v},${v},${v})` : col;
+          c.save(); c.translate(768, i * 256); c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.strokeStyle = ink(fg, 150); c.lineWidth = 4; c.strokeRect(10, 10, 236, 236);
+          c.fillStyle = ink(ac, 165); c.fillRect(20, 24, 216, 6); c.fillRect(20, 226, 216, 5); c.font = '700 15px monospace'; c.fillText(sub, 128, 200, 210);
+          c.fillStyle = ink(fg, 190); c.font = '900 54px ' + FONT; c.fillText(jp, 128, 94, 212);
+          c.fillStyle = ink('#eaf2ff', 150); c.font = '900 30px "Arial Black",sans-serif'; c.fillText(en, 128, 158, 212);
+          c.restore();
+        }
+        g.fillStyle = 'rgba(0,0,0,0.3)'; mg.fillStyle = 'rgba(0,0,0,0.4)'; for (let y = i * 256; y < i * 256 + 256; y += 5) { g.fillRect(768, y, 256, 1.5); mg.fillRect(768, y, 256, 1.5); } // rows of an LED panel
+      });
+      g.fillStyle = '#fff'; g.fillRect(1014, 0, 10, 12); mg.fillStyle = '#000'; mg.fillRect(1014, 0, 10, 12);
+    });
+
+    // Towers are put together from outlines, lists of [x, z] (or [x, z, height]) round the building's own middle, with +z towards the city.
+    let ox = 0, oz = 0, cs = 1, sn = 0; // where the one being built stands, and which way it is turned
+    const put = (p, n, u, v) => K.v(ox + p[0] * cs - p[2] * sn, p[1], oz + p[0] * sn + p[2] * cs, n[0] * cs - n[2] * sn, n[1], n[0] * sn + n[2] * cs, u, v);
+    const normal = (a, b, d, out) => { // of the face through a, b and d, on the side that `out` points to
+      const x1 = b[0] - a[0], y1 = b[1] - a[1], z1 = b[2] - a[2], x2 = d[0] - a[0], y2 = d[1] - a[1], z2 = d[2] - a[2], n = [y1 * z2 - z1 * y2, z1 * x2 - x1 * z2, x1 * y2 - y1 * x2];
+      const l = (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0 ? -1 : 1) * (Math.hypot(n[0], n[1], n[2]) || 1);
+      return [n[0] / l, n[1] / l, n[2] / l];
+    };
+    const PANEL = 216, RISE = 864, COLW = 0.234; // how much wall one width, and one height, of the picture covers
+    // Walls from the outline `lo` at height y0 up to `hi` at y1, and a roof over them. `skin` is the kind of lit wall, or null for the plain colour set beforehand.
+    function loft(lo, y0, hi, y1, skin, roof = true) {
+      const N = lo.length, A = lo.map(p => [p[0], p[2] ?? y0, p[1]]), B = hi.map(p => [p[0], p[2] ?? y1, p[1]]), mx = A.reduce((s, p) => s + p[0], 0) / N, mz = A.reduce((s, p) => s + p[2], 0) / N, U = PLAIN;
+      for (let i = 0; i < N; i++) {
+        const a = A[i], b = A[(i + 1) % N], c = B[(i + 1) % N], d = B[i], n = normal(a, b, d, [(a[0] + b[0]) / 2 - mx, 0, (a[2] + b[2]) / 2 - mz]);
+        if (skin === null) { for (const p of [a, b, c, a, c, d]) put(p, n, U[0], U[1]); continue; }
+        const wide = Math.hypot(b[0] - a[0], b[2] - a[2]), k = Math.max(1, Math.round(wide / PANEL)), part = Math.min(1, wide / k / PANEL);
+        for (let j = 0; j < k; j++) { // a wide wall repeats the picture, each time from a different floor
+          const at = (p, q, t) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t), lerp(p[2], q[2], t)], t0 = j / k, t1 = (j + 1) / k, up = Math.floor(rs() * 4) / 4;
+          const q = [at(a, b, t0), at(a, b, t1), at(d, c, t1), at(d, c, t0)], u0 = skin * 0.25 + 0.008 + COLW * (1 - part) * rs(), u1 = u0 + COLW * part;
+          const uv = [[u0, q[0][1]], [u1, q[1][1]], [u1, q[2][1]], [u0, q[3][1]]];
+          for (const e of [0, 1, 2, 0, 2, 3]) put(q[e], n, uv[e][0], up - uv[e][1] / RISE);
+        }
+      }
+      if (!roof) return;
+      if (skin !== null) K.col(ROOF);
+      const n = normal(B[0], B[1], B[2], [0, 1, 0]);
+      for (let i = 1; i < N - 1; i++) for (const p of [B[0], B[i], B[i + 1]]) put(p, n, U[0], U[1]);
+    }
+    const walls = (lo, y0, hi, y1, skin) => { K.col(GLASS); loft(lo, y0, hi, y1, skin); };
+    const solid = (lo, y0, hi, y1, col = HULL) => { K.col(col); loft(lo, y0, hi, y1, null); };
+    const tube = (lo, y0, hi, y1, col, em = 0.95) => { K.col(col, em); loft(lo, y0, hi, y1, null, false); };
+    const rect = (hw, hd, x = 0, z = 0) => [[x - hw, z - hd], [x + hw, z - hd], [x + hw, z + hd], [x - hw, z + hd]];
+    const oct = (hw, hd, c, x = 0, z = 0) => [[x - hw + c, z - hd], [x + hw - c, z - hd], [x + hw, z - hd + c], [x + hw, z + hd - c], [x + hw - c, z + hd], [x - hw + c, z + hd], [x - hw, z + hd - c], [x - hw, z - hd + c]]; // a rectangle with its corners cut off
+    const gon = (rx, rz, n, x = 0, z = 0) => Array.from({ length: n }, (_, i) => { const a = ((i + 0.5) / n) * TAU; return [x + Math.cos(a) * rx, z + Math.sin(a) * rz]; });
+    const line = (x0, z0, y0, x1, z1, y1, t, col, em) => tube(rect(t, t, x0, z0), y0, rect(t, t, x1, z1), y1, col, em); // a neon tube up an edge
+    const strut = (x0, z0, y0, x1, z1, y1, t, t1 = t, col = HULL) => solid(rect(t, t, x0, z0), y0, rect(t1, t1, x1, z1), y1, col);
+    const beacon = (x, y, z, r) => { K.col(RED, 18.05 + rs() * 0.85); loft(rect(r, r, x, z), y, rect(r, r, x, z), y + r * 2, null); }; // 18 and up: flashes, each at its own moment (see the shader)
+    function mast(x, z, y, len, r) { // a lattice needle: a tapering pole, its crosstrees, and the red lights that keep aircraft off it
+      solid(gon(r, r, 5, x, z), y, gon(r * 0.22, r * 0.22, 5, x, z), y + len, STEEL);
+      for (const k of [0.34, 0.6]) solid(rect(r * (3.4 - k * 2.6), r * 0.3, x, z), y + len * k, rect(r * (3.4 - k * 2.6), r * 0.3, x, z), y + len * k + r * 0.7, STEEL);
+      beacon(x, y + len, z, r * 0.62); if (len > 170) beacon(x, y + len * 0.6 + r * 0.7, z, r * 0.6);
+    }
+    function ledge(o, y, t, neon) { // a slab standing proud of the walls all round, with a tube tucked under it
+      const s = o(1.035);
+      solid(s, y, s, y + t, RIB);
+      if (neon) { const q = o(1.02); tube(q, y - Math.max(4, t * 0.42), q, y - 1, neon); }
+    }
+    function advert(y, size, z) { // a panel held off the front wall on a frame; y its middle, z the wall
+      const i = Math.floor(rs() * 4), a = size / 2, f = z + Math.max(12, size * 0.07), v = i * 0.25, n = [0, 0, 1];
+      solid(rect(a * 1.04, 3, 0, f - 4), y - a * 1.04, rect(a * 1.04, 3, 0, f - 4), y + a * 1.04, RIB);
+      for (const sx of [-0.7, 0.7]) for (const sy of [-0.7, 0.7]) solid(rect(size * 0.02, (f - z) / 2 + 6, sx * a, (f + z) / 2 - 8), y + sy * a, rect(size * 0.02, (f - z) / 2 + 6, sx * a, (f + z) / 2 - 8), y + sy * a + size * 0.03, STEEL);
+      K.col(GLASS);
+      const c = [[-a, y + a, f, 0.758, v + 0.008], [a, y + a, f, 0.988, v + 0.008], [a, y - a, f, 0.988, v + 0.242], [-a, y - a, f, 0.758, v + 0.242]];
+      for (const e of [0, 1, 2, 0, 2, 3]) put(c[e], n, c[e][3], c[e][4]);
+    }
+
+    // The shapes. Each gets its half-width, half-depth, height, kind of wall and colour of neon (null: it has none), and returns where an advert could hang: [height, wall].
+    const SHAPES = [
+      function ziggurat(w, d, h, s, neon) { // stepped and tapering, propped at its corners
+        const at = [0, 0.3, 0.56, 0.78, 0.93], k = [1, 0.8, 0.62, 0.44], o = i => (m = 1) => oct(w * k[i] * 0.93 * m, d * k[i] * 0.93 * m, w * k[i] * 0.14);
+        k.forEach((q, i) => { walls(oct(w * q, d * q, w * q * 0.14), at[i] * h - (i ? 0 : 3), o(i)(), at[i + 1] * h, s); ledge(o(i), at[i + 1] * h - 4, 6 + h * 0.006, i % 2 ? null : neon); });
+        for (const x of [-1, 1]) for (const z of [-1, 1]) strut(x * w * 1.04, z * d * 1.04, -3, x * w * 0.6, z * d * 0.6, h * 0.58, w * 0.12, w * 0.05);
+        solid(rect(w * 0.26, d * 0.26), h * 0.93, rect(w * 0.22, d * 0.22), h); mast(-w * 0.12, 0, h, h * 0.15 + 50, w * 0.024 + 2); mast(w * 0.12, 0, h, h * 0.09 + 30, w * 0.02 + 2);
+        return [h * 0.17, d * 0.97];
+      },
+      function twins(w, d, h, s, neon) { // two towers with sloping heads, joined by bridges high up
+        const h2 = h * (0.74 + rs() * 0.16), x = w * 0.6, hw = w * 0.4, hd = d * 0.82;
+        for (const [side, top] of [[-1, h], [1, h2]]) {
+          const o = oct(hw * 0.94, hd * 0.95, hw * 0.2, side * x, 0).map(p => [p[0], p[1], top * 0.95 - side * (p[0] - side * x) * 0.5]);
+          walls(oct(hw, hd, hw * 0.2, side * x), -3, o, top, s);
+          if (neon) line(side * w * 0.2, hd * 0.8, h * 0.05, side * w * 0.224, hd * 0.76, top * 0.95, 2.5 + w * 0.012, neon);
+          for (const f of [0.31, 0.63]) solid(oct(hw * 1.03, hd * 1.03, hw * 0.2, side * x), top * f, oct(hw * 1.03, hd * 1.03, hw * 0.2, side * x), top * f + 12 + h * 0.008, RIB);
+        }
+        [0.38, 0.58, 0.78].forEach((f, i) => { const y = h2 * f, t = 20 + h * 0.016, b = rect(w * 0.26, hd * (0.5 - i * 0.08)); solid(b, y, b, y + 5, RIB); walls(b, y + 5, b, y + t, 0); solid(b, y + t, b, y + t + 4, RIB); if (neon) tube(b, y - 4, b, y, neon, 0.8); });
+        mast(-x, 0, h * 0.93, h * 0.2 + 40, w * 0.022 + 2);
+        return null;
+      },
+      function terraces(w, d, h, s, neon) { // a staircase of roof gardens climbing to a slim spire at one side
+        const at = [0, 0.2, 0.37, 0.52, 0.66, 0.79, 1];
+        for (let i = 0; i < 6; i++) {
+          const x1 = w * (1 - i * 0.27), hw = (x1 + w) / 2, hd = d * 0.95 ** i, o = (m = 1) => rect(hw + (m - 1) * w, hd + (m - 1) * d, x1 - hw);
+          walls(o(), at[i] * h - (i ? 0 : 3), o(), at[i + 1] * h, s); ledge(o, at[i + 1] * h - 3, 8 + h * 0.004);
+          if (i < 5) { K.col(LAMP, 0.4); const q = rect(3, hd * 0.8, x1 - 8); loft(q, at[i + 1] * h + 6, q, at[i + 1] * h + 9 + h * 0.002, null); } // lamps along the terrace
+        }
+        solid(rect(w * 0.07, d * 1.05, -w), -3, rect(w * 0.05, d * 0.7, -w), h * 1.05); // the spine it leans on
+        if (neon) line(-w, d * 1.06, h * 0.04, -w, d * 0.71, h * 1.05, 2.5 + w * 0.014, neon);
+        mast(-w * 0.72, 0, h, h * 0.24 + 50, w * 0.026 + 2);
+        return [h * 0.28, d * 0.96];
+      },
+      function monolith(w, d, h, s, neon) { // one great chamfered block split down the front, with light in the split
+        const g = w * 0.13, c = w * 0.26;
+        for (const [side, top] of [[-1, h], [1, h * (0.86 + rs() * 0.1)]]) {
+          const o = (q, t) => [[side * g, -d * q], [side * (w - c) * q, -d * q], [side * w * q, (-d + c) * q], [side * w * q, (d - c) * q], [side * (w - c) * q, d * q], [side * g, d * q]].map(p => t ? [p[0], p[1], t - Math.abs(p[0]) * 0.34] : p);
+          walls(o(1), -3, o(0.92, top), top, s);
+          for (const f of [0.27, 0.55, 0.8]) { const q = 1.015 - 0.08 * f; solid(o(q), top * f, o(q), top * f + 10 + h * 0.008, RIB); }
+        }
+        solid(rect(g * 1.1, d * 0.8), -3, rect(g * 1.1, d * 0.72), h * 0.86);
+        if (neon) line(0, d * 0.83, h * 0.05, 0, d * 0.76, h * 0.85, g * 0.24, neon, 0.85);
+        mast(-w * 0.3, 0, h * 0.94, h * 0.16 + 40, w * 0.022 + 2);
+        return null;
+      },
+      function exoblock(w, d, h, s, neon) { // a megablock: pylons at the corners, a narrow waist, and the upper half thrust out over it on struts
+        const a = h * 0.44, b = h * 0.52, c = h * 0.9, W1 = w * 0.9, D1 = d * 0.9;
+        walls(rect(W1, D1), -3, rect(W1, D1), a, s); walls(rect(w * 0.7, d * 0.7), a, rect(w * 0.7, d * 0.7), b, 0);
+        walls(rect(w * 0.97, d * 0.97), b, rect(w * 0.97, d * 0.97), c, s); ledge(m => rect(w * 0.97 * m, d * 0.97 * m), b - 8, 10 + h * 0.006, neon);
+        for (const x of [-1, 1]) for (const z of [-1, 1]) { solid(rect(w * 0.1, d * 0.1, x * w, z * d), -3, rect(w * 0.08, d * 0.08, x * w, z * d), c * 1.035); strut(x * w * 0.66, z * d * 0.4, a, x * w * 0.95, z * d * 0.4, b - 8, w * 0.03); }
+        for (const f of [0.15, 0.3, 0.64, 0.77]) for (const z of [-1, 1]) solid(rect(w, d * 0.03, 0, z * d), h * f, rect(w, d * 0.03, 0, z * d), h * f + 8 + h * 0.008, RIB); // beams from pylon to pylon
+        for (const z of [-1, 1]) { strut(-w * 0.95, z * d, h * 0.16, w * 0.95, z * d, h * 0.3, w * 0.022, w * 0.022, RIB); strut(w * 0.95, z * d, h * 0.65, -w * 0.95, z * d, h * 0.77, w * 0.022, w * 0.022, RIB); }
+        if (neon) for (const x of [-1, 1]) line(x * w, d * 1.1, h * 0.2, x * w, d * 1.08, c, 2 + w * 0.012, neon, 0.85);
+        walls(rect(w * 0.6, d * 0.6), c, rect(w * 0.54, d * 0.54), h, 0); mast(w * 0.3, 0, h, h * 0.14 + 50, w * 0.022 + 2); mast(-w * 0.3, 0, h, h * 0.07 + 30, w * 0.018 + 2);
+        return [h * 0.7, d * 1.04];
+      },
+      function blade(w, d, h, s, neon) { // a thin slab cut off on a long slant, with a fin up its high edge
+        const D = d * 0.62, mid = h * 0.5, top = rect(w * 0.9, D * 0.86).map(p => [p[0], p[1], h * 0.86 + (p[0] / w) * h * 0.15]);
+        walls(rect(w, D), -3, rect(w * 0.96, D * 0.94), mid, s); solid(rect(w * 0.9, D * 0.86), mid, rect(w * 0.9, D * 0.86), mid + 14 + h * 0.01, RIB); walls(rect(w * 0.95, D * 0.92), mid + 14 + h * 0.01, top, h, s);
+        solid(rect(w * 0.05, D * 1.1, w), -3, rect(w * 0.03, D * 0.8, w * 0.93), h * 1.07);
+        if (neon) { line(w, D * 1.12, h * 0.1, w * 0.93, D * 0.82, h * 1.07, 2.5 + w * 0.012, neon); line(-w * 0.9, D * 0.88, h * 0.72, w * 0.88, D * 0.88, h * 1.0, 2.5 + w * 0.01, neon, 0.8); }
+        mast(w * 0.6, 0, h * 0.94, h * 0.2 + 40, w * 0.02 + 2);
+        return [h * 0.3, D];
+      },
+      function reactor(w, d, h, s, neon) { // waisted like a cooling tower, ribbed, with a wide disc for a crown and two silos at its foot
+        const at = [[0, 1], [0.24, 0.8], [0.55, 0.66], [0.8, 0.7], [0.92, 0.86]], o = q => gon(w * q, d * q, 10);
+        for (let i = 0; i < 4; i++) { walls(o(at[i][1]), i ? at[i][0] * h : -3, o(at[i + 1][1]), at[i + 1][0] * h, s); for (let r = 0; r < 10; r += 2) { const p = o(at[i][1] * 1.01)[r], q = o(at[i + 1][1] * 1.01)[r]; strut(p[0], p[1], i ? at[i][0] * h : -3, q[0], q[1], at[i + 1][0] * h, w * 0.035); } }
+        if (neon) tube(o(0.92), h * 0.905, o(0.94), h * 0.918, neon); solid(o(0.96), h * 0.92, o(0.9), h * 0.95, RIB); solid(o(0.5), h * 0.95, o(0.3), h); mast(0, 0, h, h * 0.22 + 40, w * 0.026 + 2);
+        for (const x of [-0.82, 0.82]) { const r = w * 0.2; solid(gon(r, r, 9, x * w, d * 0.62), -3, gon(r, r, 9, x * w, d * 0.62), h * 0.26); if (neon) tube(gon(r * 1.04, r * 1.04, 9, x * w, d * 0.62), h * 0.22, gon(r * 1.04, r * 1.04, 9, x * w, d * 0.62), h * 0.228, neon); }
+        return null;
+      },
+      function pagoda(w, d, h, s, neon) { // six storeys of eaves, each a hundred floors
+        for (let i = 0; i < 6; i++) {
+          const q = 1 - i * 0.13, y0 = h * (i / 6) * 0.96, y1 = h * ((i + 1) / 6) * 0.96, e = h * 0.016 + 6, o = m => oct(w * q * 0.88 * m, d * q * 0.88 * m, w * q * 0.2 * m);
+          walls(o(1), i ? y0 : -3, o(0.94), y1 - e * 2, s); solid(o(0.94), y1 - e * 2, o(1.14), y1 - e); solid(o(1.14), y1 - e, o(0.82), y1, RIB);
+          if (neon && i % 2 === 0) tube(o(1.15), y1 - e * 1.35, o(1.15), y1 - e, neon, 0.85);
+        }
+        mast(0, 0, h * 0.95, h * 0.26 + 40, w * 0.03 + 2);
+        return null;
+      },
+      function torii(w, d, h, s, neon) { // a gate: two leaning legs, a tie between them, and a lintel with its ends turned up
+        const D = d * 0.5;
+        for (const x of [-1, 1]) { walls(oct(w * 0.2, D, w * 0.05, x * w * 0.8), -3, oct(w * 0.15, D * 0.8, w * 0.04, x * w * 0.64), h * 0.86, s); if (neon) line(x * w * 0.58, D * 0.9, h * 0.05, x * w * 0.47, D * 0.74, h * 0.64, 2.5 + w * 0.01, neon); }
+        const tie = rect(w * 0.74, D * 0.5); solid(tie, h * 0.64, tie, h * 0.65, RIB); walls(tie, h * 0.65, tie, h * 0.72, 0); solid(tie, h * 0.72, tie, h * 0.73, RIB);
+        const beam = (e, hw, hd, y, up) => [[0, -1], [1, -1], [1, 1], [0, 1]].map(([t, z]) => [e ? e * hw * (0.5 + t * 0.5) : hw * (t - 0.5), z * hd, y + (e ? t * up : 0)]);
+        walls(rect(w * 0.86, D * 0.82), h * 0.84, rect(w * 0.9, D * 0.86), h * 0.91, 0);
+        for (const e of [-1, 0, 1]) { // the lintel in three lengths: level in the middle, rising to either end
+          solid(beam(e, w * 0.98, D * 0.95, h * 0.91, h * 0.02), 0, beam(e, w * 1.06, D * 1.05, h * 0.95, h * 0.055), 0);
+          if (neon) tube(beam(e, w * 0.98, D * 0.97, h * 0.904, h * 0.02), 0, beam(e, w * 0.98, D * 0.97, h * 0.911, h * 0.02), 0, neon, 0.85);
+        }
+        for (const x of [-1, 1]) mast(x * w * 0.64, 0, h * 0.95, h * 0.1 + 30, w * 0.018 + 2);
+        return [h * 0.685, D * 0.5];
+      },
+    ];
+
+    // A loop round the map `off` units outside it, its corners rounded: the point and the heading s units along it, and how long it is.
+    const lapLength = off => 2 * (WX + WZ) + TAU * off;
+    function lap(off, s) {
+      const q = (Math.PI / 2) * off, L = lapLength(off);
+      s = ((s % L) + L) % L;
+      for (const [len, x, z, dx, dz, cx, cz, a] of [[WX, 0, -off, 1, 0, WX, 0, -0.25], [WZ, WX + off, 0, 0, 1, WX, WZ, 0], [WX, WX, WZ + off, -1, 0, 0, WZ, 0.25], [WZ, -off, WZ, 0, -1, 0, 0, 0.5]]) {
+        if (s < len) return [x + dx * s, z + dz * s, Math.atan2(dz, dx)];
+        s -= len;
+        if (s < q) { const t = a * TAU + s / off; return [cx + Math.cos(t) * off, cz + Math.sin(t) * off, t + Math.PI / 2]; }
+        s -= q;
+      }
+      return [0, -off, 0];
+    }
+    // The rows: nearest and furthest edge, gap between neighbours, width, height. Between them run two lanes of air traffic (G.skyline.lanes, flown in render.js), so nothing may stand there.
+    let last = -1;
+    const stand = (off, s, turn) => { const [x, z, a] = lap(off, s); ox = x; oz = z; cs = Math.cos(a + turn); sn = Math.sin(a + turn); return a; };
+    [[250, 950, 130, 430, 170, 325, 380, 1020], [1210, 2100, 130, 480, 260, 430, 850, 1950], [2360, 3400, 90, 420, 400, 585, 1700, 3700]].forEach(([near, deep, g0, g1, w0, w1, h0, h1], row) => {
+      const mid = (near + deep) / 2, L = lapLength(mid);
+      for (let s = 0, n = 0; ; n++) {
+        const w = lerp(w0, w1, rs()) / 2, d = w * lerp(0.72, 1, rs()), R = Math.hypot(w, d) * 1.22; // R: nothing of it reaches further than this from its middle
+        if (s + R * 2 > L) break;
+        s += R;
+        const peak = 0.5 + 0.28 * Math.sin(s * 0.00047 + row * 2.1) + 0.22 * Math.sin(s * 0.00131 + row), big = row === 2 && n % 9 === 4; // the skyline rises and falls in districts, with a landmark here and there
+        const h = big ? h1 * lerp(1.04, 1.16, rs()) : lerp(h0, h1, Math.min(1, 0.62 * peak + 0.42 * rs() ** 1.5)), off = near + R + rs() * (deep - near - 2 * R);
+        let k = big ? pick([8, 0, 7, 3], rs()) : Math.floor(rs() * (row ? 9 : 8)); if (k === last) k = (k + 3) % 8; last = k;
+        const neon = rs() < 0.72 || big ? pick(TUBES, rs()) : null, skin = k === 3 ? 2 : Math.floor(rs() * 3), a = stand(off, s, (rs() - 0.5) * 0.36);
+        solid(rect(w * 1.16, d * 1.16), -3, rect(w * 1.13, d * 1.13), 10); K.col(LAMP, 0.3); loft(rect(w * 1.135, d * 1.135), 7, rect(w * 1.135, d * 1.135), 9, null, false); // the quay it stands on
+        const spot = SHAPES[k](w, d, h, skin, neon);
+        if (spot && rs() < [0.5, 0.36, 0.2][row]) advert(spot[0], Math.min(w * 1.05, 250), spot[1]);
+        const bay = row === 0 && (Math.cos(a) < -0.7 || Math.sin(a) > 0.7), gap = lerp(g0, g1, rs()) * (bay ? 2.3 : 1); // thinner along the open sea, to the south and east
+        s += R;
+        if (row === 0) for (let x = 30; x + 130 < gap; x += 150) { // low blocks and sheds crowd the quays in between
+          const q = 34 + rs() * 24, t = 40 + rs() * rs() * 190;
+          stand(near + 70 + rs() * 420, s + x + 65, (rs() - 0.5) * 0.2);
+          const o = rect(q, q * lerp(0.6, 1, rs())); walls(o, -3, o, t, rs() < 0.5 ? 1 : 0); solid(rect(q * 0.4, q * 0.3, q * 0.2), t, rect(q * 0.4, q * 0.3, q * 0.2), t + 9);
+        }
+        s += gap;
+      }
+    });
+    return Object.assign(G.cityMesh(K), { tex, lap, lapLength, lanes: [1080, 2230] });
+  })();
 
   // ------------------------------------------------------------ upload
-  G.statics = Object.keys(L).filter(k => k !== 'facade').map(k => ({ mesh: G.mesh(L[k]), tex: k === 'white' ? null : TEX[k], sign: k === 'sign' ? 1 : k === 'ads' ? 2 : 0 }));
-  G.facade = G.mesh(L.facade || new Batch(6));
+  G.statics = Object.keys(L).filter(k => k !== 'facade').map(k => ({ mesh: G.cityMesh(L[k]), tex: k === 'white' ? null : TEX[k], sign: k === 'sign' ? 1 : k === 'ads' ? 2 : 0 }));
+  G.facade = G.cityMesh(L.facade || new Batch(6));
   G.roofTex = TEX.roof; G.shopTex = TEX.shop;
   // Ground and street furniture exist only near the camera: a 512px square is built when it comes within reach and dropped
   // again once it has been out of sight for a while. (Buildings are light enough to keep for the whole map.)
@@ -1575,11 +1839,26 @@
     }
     return [x0, y0, x1, y1];
   }
-  for (const l of G.lights.concat(deco)) bakeLight(l, 1);
-  const bytes = new Uint8Array(LW * LH * 4);
-  const toBytes = (x0, y0, x1, y1) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = y * LW + x; bytes[i * 4] = Math.max(0, Math.min(255, acc[i * 3] * 255)); bytes[i * 4 + 1] = Math.max(0, Math.min(255, acc[i * 3 + 1] * 255)); bytes[i * 4 + 2] = Math.max(0, Math.min(255, acc[i * 3 + 2] * 255)); bytes[i * 4 + 3] = 255; } };
-  toBytes(0, 0, LW - 1, LH - 1);
-  G.lightTex = G.texData(LW, LH, bytes);
+  for (const l of G.lights.concat(deco)) {
+    if (l.clip && l.col === '255,50,150') {
+      // Club Akai Chō. Split the visual wash into a dance floor pool and
+      // two side lights. Leave the original stealth light in G.lights.
+      bakeLight({...l, r:l.r*0.72, k:0.53}, 1);
+      bakeLight({...l, x:l.x-4*TS, y:l.y-2*TS, r:108, col:[0.06,0.68,1], k:0.58}, 1);
+      bakeLight({...l, x:l.x+4*TS, y:l.y+TS, r:96, col:[1,0.46,0.13], k:0.48}, 1);
+    } else bakeLight(l, 1);
+  }
+  // Where pools overlap they add up to more than 1. Cutting each colour off there would turn a hot pink corner white, so the
+  // brightest of the three is eased over instead and the others keep their share of it: it gets no paler, only less than twice as bright.
+  function packLight(x0, y0, w, h) {
+    const out = new Float32Array(w * h * 3);
+    for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 3) {
+      const i = ((y0 + y) * LW + x0 + x) * 3, r = Math.max(0, acc[i]), g = Math.max(0, acc[i + 1]), b = Math.max(0, acc[i + 2]), m = Math.max(r, g, b), k = m > 0.7 ? (0.7 + 0.7 * (1 - Math.exp((0.7 - m) / 0.7))) / m : 1;
+      out[o] = r * k; out[o + 1] = g * k; out[o + 2] = b * k;
+    }
+    return out;
+  }
+  G.lightTex = G.texLight(LW, LH, packLight(0, 0, LW, LH));
 
   // ------------------------------------------------------------ street lamps can be shot out
   // The lamp goes dark, its pool leaves the light map (and G.lightAt, which is what guards see by), glass comes down, and
@@ -1589,10 +1868,8 @@
   for (const [key, list] of propsBy) { const ls = list.filter(p => p.type === 'lamp' && lightOf.has(p.x + ',' + p.y)); if (ls.length) lampsBy.set(key, ls); }
   const lampTop = p => (p.h === 62 ? 63.4 : 77.2);
   function relight(l, sign) { // put one light's pool into the map or take it out, and send just that patch to the graphics card
-    const [x0, y0, x1, y1] = bakeLight(l, sign), w = x1 - x0 + 1, h = y1 - y0 + 1, sub = new Uint8Array(w * h * 4);
-    toBytes(x0, y0, x1, y1);
-    for (let y = 0; y < h; y++) sub.set(bytes.subarray(((y0 + y) * LW + x0) * 4, ((y0 + y) * LW + x0 + w) * 4), y * w * 4);
-    gl.bindTexture(gl.TEXTURE_2D, G.lightTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, sub);
+    const [x0, y0, x1, y1] = bakeLight(l, sign), w = x1 - x0 + 1, h = y1 - y0 + 1;
+    gl.bindTexture(gl.TEXTURE_2D, G.lightTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, w, h, gl.RGB, gl.FLOAT, packLight(x0, y0, w, h));
   }
   function rebuild(p) { const cx = Math.floor(p.x / CPX), cy = Math.floor(p.y / CPX), k = cx + ',' + cy, c = live.get(k); if (c) { freeChunk(c); const n = makeChunk(cx, cy); n.used = c.used; live.set(k, n); } }
   // A shot from (x, y, h) going (dx, dy) along the ground and climbing `slope` per unit, good for `far` units: the first lit lamp it breaks.

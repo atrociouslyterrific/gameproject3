@@ -5,9 +5,9 @@
   const key = slot => slot === 1 ? 'tsubaki-save-3' : 'tsubaki-save-3-' + slot;
   const pick = (o, fields) => Object.fromEntries(fields.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   const playerFields = 'yen hp armor coins own sil ammo mag cur up ink slots x y z ang air vz fallTop climb swim sneak ki armed'.split(' ');
-  const siteFields = ['x','y','hp','ang','dead','wi'];
+  const siteFields = ['x','y','hp','ang','dead','wi','ko']; // (ko: choked out, not killed; older saves have none, which reads as not)
   const carFields = 'type x y ang hp col speed lights'.split(' ');
-  const group = list => list?.map(n => pick(n, ['x','y','hp','ang','dead','wps','mark','look']));
+  const group = list => list?.map(n => pick(n, ['x','y','hp','ang','dead','ko','wps','mark','look']));
   const status = (message, failed = false) => {
     if (G.saveStatus) G.saveStatus(message, failed);
     return !failed;

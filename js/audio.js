@@ -51,6 +51,8 @@
     takedown() { burst(0.07, 0.35, 'bandpass', 3000, 900, 0, 1.5); burst(0.16, 0.4, 'lowpass', 420, 120, 0.05); tone(90, 50, 0.2, 0.3, 'sine', 0.05); },
     hurt() { burst(0.1, 0.45, 'lowpass', 500, 150); tone(140, 70, 0.22, 0.3, 'sawtooth'); },
     drag() { burst(0.25, 0.1, 'lowpass', 380, 200, 0, 0.7, 0.05); },
+    whistle() { tone(1500, 2250, 0.15, 0.05); tone(2250, 1650, 0.16, 0.04, 'sine', 0.16); }, // low, through the teeth: up and back down
+    ping(pitch = 1) { tone(2800 * pitch, 2780 * pitch, 0.13, 0.07); tone(4200 * pitch, 4170 * pitch, 0.1, 0.035, 'sine', 0.03); }, // a head shot (higher), or someone tagged
     door() { burst(0.05, 0.4, 'lowpass', 260, 90); burst(0.02, 0.2, 'bandpass', 1800, 1800, 0.03, 2); },
     crash() { burst(0.35, 0.8, 'lowpass', 900, 120); burst(0.18, 0.5, 'bandpass', 2600, 800, 0, 1); burst(0.5, 0.2, 'highpass', 3000, 6000, 0.08); },
     coin() { tone(2093, 2080, 0.28, 0.12); tone(3136, 3120, 0.2, 0.07, 'sine', 0.01); tone(2637, 2620, 0.3, 0.08, 'sine', 0.09); },

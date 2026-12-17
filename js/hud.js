@@ -78,7 +78,7 @@
     const {g,x,y,col} = best, civ=g.kind==='civ', cop=g.kind==='cop';
     const name = g.kind==='target' ? g.site.def.name : g.mark ? G.active?.title || 'Bounty' :
       cop ? 'Officer' : civ ? 'Citizen' : 'Guard';
-    const faction = cop ? 'NCPD' : civ ? 'CIVILIAN' : 'KUROGANE-KAI';
+    const faction = cop ? 'KPD' : civ ? 'CIVILIAN' : 'KUROGANE-KAI';
     const state = g.state==='alert' ? 'ALERT' : !civ && G.hostile(g) ? g.state+' // HOSTILE' : g.state;
     const left = x>CX ? 290 : 572, top = y<CY || G.banner ? 369 : 196;
     scanBounds = [left-51,top-26,left+213,top+96];
@@ -98,10 +98,10 @@
     scanBounds = null;
     let best = null;
     for (const g of G.npcs) {
-      if (g.dead || Math.hypot(g.x - p.x, g.y - p.y) > (focus ? 1300 : 780)) continue;
+      if (g.dead || Math.hypot(g.x - p.x, g.y - p.y) > (focus || g.tagged ? 1300 : 780)) continue; // (anyone tagged in focus stays marked afterwards, walls or no walls)
       const civ = g.kind === 'civ';
       if (civ && !focus && !(g.panicT > 0 || g.barkT > 0)) continue;
-      if (!civ && !focus && g.state === 'patrol' && !(Math.hypot(g.x - p.x, g.y - p.y) < 430 && G.los3(p.x, p.y, (p.z || 0) + 26, g.x, g.y, 26))) continue;
+      if (!civ && !focus && !g.tagged && g.state === 'patrol' && !(Math.hypot(g.x - p.x, g.y - p.y) < 430 && G.los3(p.x, p.y, (p.z || 0) + 26, g.x, g.y, 26))) continue;
       const q = G.project(g.x, g.y, (g.z || 0) + 37 * G.HS);
       if (!focus && (q.w < 8 || q.x < -30 || q.x > VW + 30 || q.y < -30 || q.y > VH + 30)) continue;
       const s = Math.max(focus ? 0.8 : 0.55, Math.min(1.5, 190 / q.w));
@@ -125,6 +125,13 @@
       }
       const tgt = g.kind === 'target' || g.mark, col = tgt ? GOLD : g.kind === 'cop' && g.state === 'patrol' ? BLUE : STATE_COL[g.state] || '#d8d2bd', y = q.y - 5 * s;
       ctx.globalAlpha = 0.85; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(q.x, y, 2.6 * s, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
+      if (g.tagged) { // a thin diamond round the pip, and a tick on the side they are facing
+        const k = 6.5 * s, f = G.project(g.x + Math.cos(g.ang) * 16, g.y + Math.sin(g.ang) * 16, (g.z || 0) + 37 * G.HS), fx = f.x - q.x, fy = f.y - q.y, fl = Math.hypot(fx, fy) || 1;
+        ctx.globalAlpha = 0.7; ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(q.x, y - k); ctx.lineTo(q.x + k, y); ctx.lineTo(q.x, y + k); ctx.lineTo(q.x - k, y); ctx.closePath(); ctx.stroke();
+        if (f.w > 3) { ctx.beginPath(); ctx.moveTo(q.x + (fx / fl) * k, y + (fy / fl) * k); ctx.lineTo(q.x + (fx / fl) * (k + 6 * s), y + (fy / fl) * (k + 6 * s)); ctx.stroke(); }
+        ctx.globalAlpha = 1;
+      }
       if (tgt) { const by = y - 13 * s + Math.sin(G.time * 3) * 2, k = 6 * s; ctx.fillStyle = GOLD; ctx.beginPath(); ctx.moveTo(q.x, by - k); ctx.lineTo(q.x + k * 0.8, by); ctx.lineTo(q.x, by + k); ctx.lineTo(q.x - k * 0.8, by); ctx.fill(); }
       if (g.sus > 0.02 && g.state !== 'alert') {
         ctx.lineWidth = 3 * s; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.beginPath(); ctx.arc(q.x, y, 8 * s, 0, TAU); ctx.stroke();
@@ -135,10 +142,21 @@
       else if (g.state === 'alert') text('!', q.x, y - up * s, 18 * s, RED, 'center');
     }
     if (focus) scanCard(best);
-    for (const f of G.fx) if (f.type === 'text') { const u = f.t / f.dur, q = G.project(f.x, f.y, (32 + u * 16) * G.HS); if (q.w > 8) text(f.text, q.x, q.y, 12, f.col, 'center', 1 - u * u); }
-    if (p.dead || p.car) return;
-    if (p.drag) { const q = G.project(p.x, p.y, 0); text('F  drop', q.x, q.y + 14, 11, '#fff', 'center', 0.9); }
-    else for (const b of G.bodies) if (Math.hypot(b.x - p.x, b.y - p.y) < 36) { const q = G.project(b.x, b.y, 10); if (q.w > 8) text('F  drag', q.x, q.y - 8, 11, '#fff', 'center', 0.9); break; }
+    let feedback = 0;
+    for (const f of G.fx) if (f.type === 'text') {
+      const u = f.t / f.dur;
+      if (f.feedback) {
+        // A close takedown can leave the victim behind the camera.
+        text(f.text, CX, CY + 100 - 16*u + 17*feedback++, 14, f.col, 'center', 1-u*u);
+      } else {
+        const q = G.project(f.x, f.y, (32 + u * 16) * G.HS);
+        if (q.w > 8) text(f.text, q.x, q.y, 12, f.col, 'center', 1-u*u);
+      }
+    }
+    if (focus && p.tagging) {
+      ctx.strokeStyle = CYAN; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(CX, CY, 21, -Math.PI/2, -Math.PI/2 + TAU*p.tagging.t/0.35); ctx.stroke();
+    }
   };
 
   // Stop the ray before it enters an instrument, including space for its distance label.
@@ -203,6 +221,12 @@
     });
     for (const c of G.cars) if (c.type === 'police' && c.mode !== 'player') dot(put(c.x, c.y), Math.floor(G.time * 6) % 2 ? '#ff3c46' : '#4a7aff', 3);
     if (G.heat > 0) for (const n of G.npcs) if (n.kind === 'cop' && !n.dead) dot(put(n.x, n.y), '#4a7aff', 2.2);
+    for (const n of G.npcs) if (n.tagged && !n.dead) { // those tagged in focus: a diamond, and a tick the way they face
+      const m = put(n.x, n.y), c = n.kind === 'target' || n.mark ? GOLD : STATE_COL[n.state] || PAPER, a = n.ang + rot, r = big ? 4 : 3.2;
+      ctx.fillStyle = ctx.strokeStyle = c; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(m.x, m.y - r); ctx.lineTo(m.x + r, m.y); ctx.lineTo(m.x, m.y + r); ctx.lineTo(m.x - r, m.y); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(m.x + Math.cos(a) * (r + 0.5), m.y + Math.sin(a) * (r + 0.5)); ctx.lineTo(m.x + Math.cos(a) * (r + 4.5), m.y + Math.sin(a) * (r + 4.5)); ctx.stroke();
+    }
     const q = put(p.x, p.y);
     ctx.save(); ctx.translate(q.x, q.y); ctx.rotate((p.car ? p.ang : G.cam.yaw) + rot); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-4, -4); ctx.lineTo(-2, 0); ctx.lineTo(-4, 4); ctx.fill(); ctx.restore();
   }
@@ -287,10 +311,10 @@
     meter('HP',p.hp,49,RED,10,9);
     meter('ARM',p.armor,65,CYAN,1,3);
     meter('KI',p.ki,80,CYAN,10,6);
-    const seen=G.npcs.some(g=>!g.dead && g.seen), safe=p.inBush||p.cover;
+    const seen=G.npcs.some(g=>!g.dead && g.seen), peek=p.peek>0.1, safe=p.inBush||(p.cover&&!peek);
     const state=seen?'COMBAT // 発見':p.car?'DRIVING // 車':p.swim?'SWIMMING // 泳':p.inBush?'HIDDEN // 隠':
-      p.cover?'IN COVER // 陰':p.beam?'TORCH BEAM // 照':p.light>0.15?'EXPOSED // 光':'SHADOW // 影';
-    const color=seen?RED:!safe && (p.beam || p.light>0.15)?GOLD:CYAN;
+      peek?'PEEK // 覗':p.cover?'IN COVER // 陰':p.beam?'TORCH BEAM // 照':p.light>0.15?'EXPOSED // 光':'SHADOW // 影';
+    const color=seen?RED:peek || !safe && (p.beam || p.light>0.15)?GOLD:CYAN;
     tag(state,30,98,color,'left',116,11);
     bar(30,110,102,3,safe ? .05 : G.VIS_DARK+(1-G.VIS_DARK)*p.light,color);
     const run=G.focusT>0;
@@ -402,7 +426,8 @@
       text(row.textContent,x+19,y,14,PAPER,'left',1,435);
     });
     panel(24,488,VW-48,118,GOLD);
-    tag('SLOT 0'+G.slot+'    [K] SAVE DURING PLAY    [L] SAVE AND RETURN TO TITLE',46,519,GOLD,'left',925,14);
+    tag('SLOT 0'+G.slot+'    [K] SAVE DURING PLAY    [L] SAVE AND RETURN TO TITLE',46,519,GOLD,'left',650,14);
+    tag('MOUSE  '+(G.mouseSens||1).toFixed(1)+'×    [ ] ADJUST',VW-46,519,CYAN,'right',250,14);
     wrap('Stay out of the light and torch beams. Crouch behind a car or crates to stay hidden. A shot puts a street lamp out.',46,553,910,14,2);
   }
 
@@ -437,7 +462,7 @@
     }
 
     vitals(p); radar(); heat(); tracker(); equipment(p); G.drawMagicHud();
-    const obj=G.objective(), pr=p.dead?'':G.prompt();
+    const obj=G.objective(), prompt=p.dead?'':G.prompt(), pr=G.cam.seat && prompt==='E  get out' ? '' : prompt; // The driving cluster already shows [E] EXIT.
     if(obj)edgeArrow(obj.x,obj.y,G.active?obj.col:GOLD,obj.label,pr);
     if(G.districtT>0)text(G.district.toUpperCase(),CX,52,18,PAPER,'center',Math.min(1,G.districtT),310);
     G.messages.forEach((m,i)=>text(m.text,CX,96+i*21,13,PAPER,'center',Math.min(1,m.t),454));
@@ -461,6 +486,17 @@
       }
       ctx.stroke();ctx.fillStyle=CYAN;ctx.fillRect(CX-1,CY-1,2,2);
     }
-    if(G.mouseFree)text('Click to look around with the mouse  /  or use the arrow keys',CX,474,12,PAPER,'center');
+    if(G.mouseFree) { // the mouse is not captured (main.js says whether a click can capture it): a small pill at the foot of the screen, gone the moment it is
+      const s=(G.mouseFree==='lock'?'CLICK TO LOCK CURSOR':'DRAG TO LOOK')+'   ·   [ ] SENSITIVITY';
+      ctx.font='600 11px '+MONO;
+      const w=Math.ceil(ctx.measureText(s).width)+40,x=CX-w/2,y=603,h=20;
+      ctx.save();
+      ctx.beginPath(); if(ctx.roundRect)ctx.roundRect(x+.5,y+.5,w-1,h-1,h/2); else ctx.rect(x+.5,y+.5,w-1,h-1);
+      ctx.fillStyle='rgba(6,12,22,0.6)'; ctx.fill();
+      ctx.strokeStyle=CYAN; ctx.lineWidth=1; ctx.globalAlpha=.36; ctx.stroke();
+      ctx.globalAlpha=.5+.3*Math.sin(G.time*3); ctx.fillStyle=CYAN; ctx.beginPath(); ctx.arc(x+13,y+h/2,2.2,0,TAU); ctx.fill();
+      ctx.restore();
+      text(s,CX+7,y+h/2+.5,11,PAPER,'center',.8,w-36,true);
+    }
   };
 })();

@@ -33,6 +33,9 @@ float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); 
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }`;
   const MOON = 'normalize(vec3(-0.35,0.5,-0.62))';
+  const STREET = '1.55'; // how strongly the baked street light falls on things: low, so that what is lit stays well below what shines
+  const NEAR = 3, FAR = 30000; // the map is 20,480 by 15,872 and the outer towers stand past its edges, so from one side to the other is a long way; it costs no precision worth having, which is all in NEAR
+  const DEPTH = z => `${(2 * NEAR * FAR).toFixed(1)} / (${(FAR + NEAR).toFixed(1)} - ${z} * ${(FAR - NEAR).toFixed(1)})`; // how far off a depth-buffer reading (-1 to 1) is
   const VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec2 aUV; layout(location=3) in vec4 aCol; layout(location=4) in float aEm;
 uniform mat4 uVP, uModel; uniform vec3 uPaint;
@@ -41,14 +44,15 @@ void main(){ // negative glow values mark what a car is made of
   vec4 w = uModel * vec4(aPos, 1.0);
   vPos = w.xyz; vNor = mat3(uModel) * aNor; vUV = aUV;
   vCol = aEm < -0.5 && aEm > -1.5 ? vec4(aCol.rgb * uPaint, aCol.a) : aCol; // -1 paintwork, -2 glass, -3 a lamp whose brightness is uPaint.x
-  vEm = aEm < -2.5 ? uPaint.x : max(aEm, 0.0);
-  vObj = aPos; vGloss = aEm < -2.5 ? 0.0 : aEm < -1.5 ? 2.0 : aEm < -0.5 ? 1.0 : 0.0;
+  vEm = aEm < -3.5 ? 0.0 : aEm < -2.5 ? uPaint.x : max(aEm, 0.0);
+  vObj = aPos; vGloss = aEm < -4.5 ? 0.12 : aEm < -3.5 ? 0.38 : aEm < -2.5 ? 0.0 : aEm < -1.5 ? 2.0 : aEm < -0.5 ? 1.0 : 0.0;
   gl_Position = uVP * w;
 }`;
   // Characters: loaded meshes, each vertex following up to four of 65 bones (uB holds a 3x4 matrix per bone, as three rows).
   // Clothes are painted onto the body by where a point sat in the rest pose (uFit: collar, waist, ankle, wrist heights/reach;
   // uFit2: cuff, trouser hem, back stripe) and pushed out a little so they sit proud of the skin.
   const CLOTH = `float collar = uFit.x + 0.085 * smoothstep(0.045, 0.105, abs(b.x)) + 0.03 * smoothstep(-0.03, -0.1, b.z); // a neckline sits round the base of the neck and rises over the shoulders and the nape
+    if (uFit2.w>2.5) collar=max(collar,uFit.x+0.082-0.044*smoothstep(0.03,0.09,b.z));
     float shoe = uFit.z - b.y, legs = min(uFit.y - b.y, b.y - uFit2.y), top = min(min(collar - b.y, uFit2.x - abs(b.x)), b.y - uFit.y + 0.03);`;
   const CHAR_VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec2 aUV; layout(location=3) in vec4 aJ; layout(location=4) in vec4 aW;
@@ -60,6 +64,10 @@ void main(){
   for (int k = 0; k < 4; k++) { int j = int(aJ[k] + 0.5); float w = aW[k]; mx = max(mx, w); if ((j >= 11 && j <= 30) || (j >= 35 && j <= 54)) { fing += w; if ((j - (j < 31 ? 11 : 35)) % 4 >= 2) tip += w; } }
   vHand = vec3(fing, tip, mx); vBN = nn;
   if (uMode < 0.5) { ${CLOTH} b += nn * (shoe > 0.0 ? 0.012 : max(legs, top) > 0.0 ? 0.007 : 0.0); }
+  if (uMode<0.5 && uFit2.w>2.5) {
+    float neck=(1.0-smoothstep(0.08,0.14,abs(b.x)))*smoothstep(-0.05,0.0,b.y-uFit.x)*(1.0-smoothstep(0.065,0.088,b.y-uFit.x));
+    b.xz+=nn.xz*neck*0.026;
+  }
   vec4 p = vec4(b, 1.0), n = vec4(nn, 0.0); vec3 P = vec3(0.0), N = vec3(0.0);
   for (int k = 0; k < 4; k++) {
     int j = int(aJ[k] + 0.5) * 3; float w = aW[k];
@@ -82,7 +90,7 @@ void main(){
   if (uClip > 0.5 && vPos.y < 0.0) discard;
   vec3 t = texture(uTex, vUV).rgb, b = vBind, alb = t; float em = 0.0;
   float mat = 0.0, fold = 0.0; // what the surface is: 0 skin, 1 cloth, 2 leather or plastic, 3 hair, 4 an eye
-  float px = length(fwidth(b)), fine = smoothstep(0.0012, 0.0004, px), mid = smoothstep(0.006, 0.003, px); // metres of body under one pixel; detail finer than that is faded out rather than left to break up into scales and moire
+  float px = length(fwidth(b)), fine = 1.0-smoothstep(0.0004,0.0012,px), mid = 1.0-smoothstep(0.003,0.006,px); // metres of body under one pixel; detail finer than that is faded out rather than left to break up into scales and moire
   vec2 bw = fwidth(vec2(abs(b.x), b.y));
   if (uMode > 2.5) { alb = uAcc.rgb; em = uAcc.a; mat = 2.0; }
   else if (uMode > 1.5) { alb = t; mat = 4.0; }
@@ -152,9 +160,26 @@ void main(){
         if (b.z > 0.03 && b.x > 0.075 && b.x < 0.11 && dn > 0.13 && dn < 0.175) { alb = vec3(0.85, 0.7, 0.3); em = 0.5; }
         if (ax > 0.25 && ax < 0.31 && b.y > uFit3.x + 0.02) alb = vec3(0.78, 0.8, 0.86);
       }
+      if (style>0.5) {
+        float line=abs(dn-0.195+0.52*max(ax-0.065,0.0));
+        if (dn>0.06 && dn<0.39 && ax<0.17 && b.z>0.035) {
+          alb=mix(alb,vec3(0.04,0.052,0.083),style>1.5?0.69:0.33);
+          alb*=0.52+0.48*smoothstep(0.001,0.006,min(line,abs(ax-0.018)));
+        }
+        if (ax>0.17 && ax<0.32 && b.y>uFit3.x-0.05) {
+          alb*=0.64+0.36*smoothstep(0.002,0.007,abs(ax-0.23));
+          if (abs(ax-0.266)<0.007) {alb=uPal[3].rgb; em=uPal[3].a;}
+        }
+        if (style>2.5 && abs(dk-0.024)<0.003) {alb=vec3(0.01,0.78,1.0); em=1.1;}
+      }
       if (uPal[3].a > 0.0) {                                                               // glowing trim: piping round the collar and cuffs (its edge blended, as it is the brightest line on anyone), a stripe down the back and along the arms
         float tr = clamp((0.016 - min(dk, dc)) / max(bw.x + bw.y, 1e-5) + 0.5, 0.0, 1.0);
-        if (uFit2.z > 0.5 && ((b.z < 0.0 && ax < 0.011 && b.y > uFit.y + 0.14) || (ax > 0.22 && b.y > uFit3.x + 0.028))) tr = 1.0;
+        if (uFit2.z > 0.5 && ((b.z < 0.0 && ax < 0.011 && b.y > uFit.y + 0.14) || (style < 2.5 && ax > 0.22 && b.y > uFit3.x + 0.028))) tr = 1.0;
+        if (style > 2.5 && ax > 0.28) {
+          // A narrow woven seam replaces the solid emissive upper sleeve.
+          float piping = 1.0-smoothstep(0.0015,0.0035,abs(b.z+0.011));
+          tr = max(tr, 0.54*piping*smoothstep(uFit3.x, uFit3.x+0.02, b.y));
+        }
         alb = mix(alb, uPal[3].rgb, tr); em = max(em, uPal[3].a * tr);
       }
     }
@@ -167,7 +192,7 @@ void main(){
     if (uLook[0].w > 0.5 && b.y > uFit.x + 0.035 && b.y < uFit.x + 0.115 && b.z > 0.02) alb *= 0.79 + 0.1 * (noise(b.xy * 500.0) - 0.5) * fine;
     // hands, which is what you see of her most of the time: creased where the fingers bend, flushed at the knuckles and tips,
     // nails on the backs of the last joints, the fine grain of skin, and veins across the back of the hand
-    float fing = vHand.x, tip = vHand.y, crease = fing * smoothstep(0.95, 0.62, vHand.z), back = smoothstep(0.1, 0.6, vBN.y);
+    float fing = vHand.x, tip = vHand.y, crease = fing * (1.0-smoothstep(0.52,0.72,vHand.z)), back = smoothstep(0.1, 0.6, vBN.y);
     float hand = step(uFit.w - 0.02, abs(b.x));
     alb *= 0.965 + 0.07 * noise(b.xy * 34.0 + b.z * 25.0);
     alb = mix(alb, alb * vec3(1.16, 0.86, 0.84), clamp(0.5 * crease + 0.35 * tip, 0.0, 0.6));
@@ -188,6 +213,35 @@ void main(){
     if (mat < 0.5) alb = mix(alb, alb * vec3(0.2, 0.26, 0.34), ink * 0.85);
     inkGlow = uLook[2].rgb * uLook[2].a * ink * (mat < 0.5 ? 1.0 : 0.55);   // when it wakes it shows through her clothes
   }
+  // Bind-space seams follow the skinning weights, even with the fist closed.
+  float metalEdge=0.0;
+  if (uMode<0.5 && uFit2.w>2.5 && abs(b.x)>uFit.w-0.21) {
+    float wrist=abs(b.x)-uFit.w, pad=abs(b.z-0.008), aa=clamp(px*0.38,0.0004,0.003);
+    float finger=smoothstep(0.18,0.76,vHand.x);
+    float joint=abs(fract((wrist-0.004)*39.0)-0.5)/39.0;
+    float side=abs(pad-0.027+clamp(wrist-0.04,0.0,0.015)*0.65);
+    float plate=min(side,abs(wrist-0.072+pad*0.45));
+    float seam=mix(plate,joint,finger);
+    float groove=(1.0-smoothstep(0.00032,0.00032+min(aa,0.00065),seam))*(0.74-0.36*finger);
+    float bevel=(1.0-finger)*(1.0-smoothstep(0.0,aa+0.00035,abs(seam-0.0016)));
+    float cuff=1.0-smoothstep(0.022,0.022+aa,abs(wrist+0.023));
+    vec3 carbon=vec3(0.042,0.052,0.071)*(0.82+0.28*noise(vec2(wrist*680.0,b.z*55.0)));
+    alb=mix(alb,carbon,cuff);
+    alb=mix(alb,vec3(0.016,0.02,0.035),groove*mid);
+    alb+=vec3(0.23,0.28,0.34)*bevel*mid;
+    metalEdge=max(cuff,max(bevel,groove)*mid);
+    float path=abs(b.z-0.006-clamp(wrist*0.62,0.0,0.016));
+    float trace=(1.0-smoothstep(0.001,0.001+aa,path))*(1.0-finger)*smoothstep(-0.19,-0.14,wrist);
+    float pulse=0.78+0.22*sin(uTime*9.0-wrist*48.0);
+    inkGlow+=uLook[2].rgb*trace*(0.35+1.6*uLook[2].a)*pulse;
+    inkGlow+=vec3(0.01,0.74,1.0)*(1.0-smoothstep(0.001,0.001+aa,abs(wrist+0.039)));
+  } else if (uMode<0.5 && mat<0.5 && uPal[0].a>0.5 && b.y>uFit.x && b.y<uFit3.w+0.045 && b.z>0.0) {
+    float y=b.y-uFit3.w, x=abs(b.x);
+    float seam=abs(x-0.048-clamp((y+0.055)*0.64,0.0,0.025));
+    float detail=1.0-smoothstep(0.003,0.011,px);
+    metalEdge=(1.0-smoothstep(0.002,0.0045,seam))*detail;
+    alb=mix(alb,mix(vec3(0.02),vec3(0.48,0.54,0.62),smoothstep(0.001,0.002,seam)),metalEdge);
+  }
   float wet = 0.0;
   if (mat < 1.5 && dist < (mat < 0.5 ? 70.0 : 420.0)) {                // cloth creases, and close up the grain of skin: tilt the surface along them
     float k = mat < 0.5 ? 0.22 * clamp(1.0 - dist / 70.0, 0.0, 1.0) : 0.55 * clamp(1.0 - dist / 420.0, 0.0, 1.0) * smoothstep(0.02, 0.008, px); // (creases narrower than a pixel only make the cloth glitter)
@@ -204,9 +258,11 @@ void main(){
   if (lmx > 0.5) lm *= (0.5 + (lmx - 0.5) * 0.25) / lmx;               // right beside a lit sign or a vending machine a person is brightly lit, not burnt out to white
   vec3 L = vec3(0.034,0.046,0.074) + vec3(0.036,0.046,0.079) * max(dot(n, ${MOON}), 0.0) + vec3(0.01,0.01,0.02) * n.y, S = vec3(0.0);
   L += vec3(0.5, 0.56, 0.75) * uFlash * (0.45 + 0.55 * max(n.y, 0.0));
-  L += lm * 1.9 * (0.6 + 0.4 * max(n.y, 0.0));
+  L += lm * ${STREET} * (0.6 + 0.4 * max(n.y, 0.0));
   float shin = mat < 0.5 ? (mat > 0.2 ? 60.0 : 18.0) : mat < 1.5 ? 10.0 + 30.0 * wet : mat < 2.5 ? 40.0 : mat < 3.5 ? 22.0 : 90.0;
   float glz = mat < 0.5 ? (mat > 0.2 ? 0.9 : 0.24 + 0.3 * uLook[0].z) : mat < 1.5 ? 0.04 + 0.5 * wet : mat < 2.5 ? 0.6 : mat < 3.5 ? 0.3 + 0.5 * wet : 1.3;
+  glz=mix(glz,0.85,metalEdge);
+  shin=mix(shin,65.0,metalEdge);
   for (int i = 0; i < ${MAXL}; i++) {
     if (i >= uLN) break;
     vec3 d = uLP[i].xyz - vPos; float r = length(d), a = max(0.0, 1.0 - r / uLP[i].w);
@@ -234,7 +290,7 @@ uniform vec4 uLP[${MAXL}]; uniform vec3 uLC[${MAXL}]; uniform int uLN; uniform f
 vec3 lightAt(vec3 p, vec3 n){
   vec3 L = vec3(0.034,0.046,0.074) + vec3(0.036,0.046,0.079) * max(dot(n, ${MOON}), 0.0) + vec3(0.01,0.01,0.02) * n.y;
   L += vec3(0.5, 0.56, 0.75) * uFlash * (0.45 + 0.55 * max(n.y, 0.0)); // lightning
-  L += texture(uLM, p.xz / uWorld).rgb * 1.9 * clamp(1.0 - (p.y - 40.0) / 170.0, 0.0, 1.0) * (0.6 + 0.4 * max(n.y, 0.0));
+  L += texture(uLM, p.xz / uWorld).rgb * ${STREET} * clamp(1.0 - (p.y - 40.0) / 170.0, 0.0, 1.0) * (0.6 + 0.4 * max(n.y, 0.0));
   for (int i = 0; i < ${MAXL}; i++) {
     if (i >= uLN) break;
     vec3 d = uLP[i].xyz - p; float r = length(d), a = max(0.0, 1.0 - r / uLP[i].w);
@@ -246,11 +302,28 @@ vec3 lightAt(vec3 p, vec3 n){
 precision highp float;
 in vec3 vPos; in vec3 vNor; in vec2 vUV; in vec4 vCol; in float vEm; in vec3 vObj; in float vGloss;
 uniform sampler2D uTex, uLM, uRefl, uGA, uGAn, uGC, uGCn, uTile; // uTile: what each tile of the map is (G.T), one texel a tile; uGA…: photo-scanned tarmac and worn concrete — their grain, and their surface normal and roughness
-uniform vec3 uEye; uniform vec2 uWorld, uScreen; uniform float uFog, uWet, uClip, uTime, uSign, uGlow, uFlash, uGrime, uDet;
+uniform vec3 uEye; uniform vec2 uWorld, uScreen; uniform float uFog, uAir, uWet, uClip, uTime, uSign, uGlow, uFlash, uGrime, uDet;
 uniform vec4 uLP[${MAXL}]; uniform vec3 uLC[${MAXL}]; uniform int uLN;
 out vec4 o;
 ${SKY}
 uniform mat4 uModel; uniform vec4 uCab, uCab2; // a car's cabin, for what shows through its glass: uCab = where the front seats' headrests are, the belt line, the half-width inside, who is in it (0 not a car, 1 empty, 2 a driver, 3 and a passenger); uCab2 = the back seat (-999 if none), head height, the foot of the windscreen, the top of the glass
+// Where the light comes from that would glint in a surface. The baked map says how bright each spot of the street is but not what lights it. So
+// the mirrored line of sight r is followed from p to the height most of the lights are at (shopfronts, signs: 24, all told), and the map read there:
+// how bright it is, and by its slope which way its lamp lies and how far (it brightens towards the lamp, and the gentler the slope the nearer that is).
+vec3 towardsLight(vec3 p, vec3 r, out vec3 lit){
+  float rise = 24.0 - p.y, t = rise * r.y > 0.0 ? min(rise / r.y, 240.0) : 90.0; const vec3 K = vec3(0.3, 0.5, 0.2);
+  vec2 q = p.xz + r.xz * t, e = 16.0 / uWorld, u = q / uWorld;
+  vec3 a = textureLod(uLM, u - vec2(e.x, 0.0), 0.0).rgb, b = textureLod(uLM, u + vec2(e.x, 0.0), 0.0).rgb, c = textureLod(uLM, u - vec2(0.0, e.y), 0.0).rgb, d = textureLod(uLM, u + vec2(0.0, e.y), 0.0).rgb;
+  lit = (a + b + c + d) * 0.25;
+  vec2 g = 2.0 * vec2(dot(b - a, K), dot(d - c, K)) / (4.0 * dot(lit, K) + 0.02); float s = length(g);
+  q += g / max(s, 1e-4) * max(0.0, 100.0 - 27.0 / max(s, 1e-3));
+  return normalize(vec3(q.x - p.x, rise, q.y - p.z) + vec3(0.0, 1e-3, 0.0));
+}
+// A highlight of the shape real ones have (GGX): a small bright heart and a long tail, stretched out when it is seen at a low angle.
+float ggx(vec3 n, vec3 v, vec3 l, float a, float f0){
+  vec3 h = normalize(l + v + n * 1e-4); float nl = max(dot(n, l), 0.0), nv = abs(dot(n, v)) + 1e-3, nh = clamp(dot(n, h), 0.0, 1.0), q = nh * nh * (a * a - 1.0) + 1.0, k = a * 0.5;
+  return nl * a * a / (3.1416 * q * q) * 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k)) * (f0 + (1.0 - f0) * pow(1.0 - clamp(dot(v, h), 0.0, 1.0), 5.0));
+}
 // How far along a ray (from ro, towards rd) a box is met (centre c, half-size h), or a ball squashed to radii r; 1e9 if missed. nn: which way the surface faces there.
 float boxHit(vec3 ro, vec3 rd, vec3 c, vec3 h, out vec3 nn) {
   vec3 m = 1.0 / rd, k = abs(m) * h, q = m * (ro - c), t1 = -q - k, t2 = -q + k;
@@ -315,6 +388,9 @@ void main(){
   vec4 t = texture(uTex, vUV);
   vec3 n = normalize(vNor), base = t.rgb * vCol.rgb;
   vec3 dir = vPos - uEye; float dist = length(dir); vec3 v = -dir / dist;
+  // -4 brushed steel and -5 polymer occupy the interval below car paint.
+  bool weapon = vGloss > 0.05 && vGloss < 0.5;
+  bool steel = weapon && vGloss > 0.25;
   float lining = 0.0;
   if (uCab.w < -0.5) {                                                // the car you are sitting in, seen from the driving seat: you look out through its glass, and what you see of the body is its inside
     if (vGloss > 1.5) discard;
@@ -334,9 +410,10 @@ void main(){
     base = mix(base, vec3(0.115, 0.105, 0.095), clamp(mud, 0.0, 1.0) * 0.6);
   }
   if (uWet > 0.5) base *= 0.86 + 0.28 * (noise(vPos.xz * 1.7) * 0.6 + noise(vPos.xz * 0.43) * 0.4); // grit in the tarmac and the paving, which a painted texture cannot hold up close
+  vec2 past = max(-vPos.xz, vPos.xz - uWorld); float outside = max(past.x, past.y);                  // how far beyond the edge of the map this is, if it is
   vec3 gN = vec3(0.0, 1.0, 0.0); float gRough = 0.5, gK = 0.0, water = 0.0;
   if (uWet > 0.5 && uDet > 0.5) { // the ground is given the surface of the real thing, chosen by what each tile is: tarmac on roads and crossings, slabs on paving, and open water
-    float kind = floor(texture(uTile, vPos.xz / uWorld).r * 255.0 + 0.5);
+    float kind = outside > 0.0 ? 5.0 : floor(texture(uTile, vPos.xz / uWorld).r * 255.0 + 0.5); // past the edge of the map is open sea
     float tar = float(kind == 11.0 || kind == 13.0 || kind == 15.0), pav = float(kind == 12.0 || kind == 16.0 || kind == 19.0);
     water = float(kind == 5.0);
     vec2 ga = vPos.xz / ${(49.8 * (window.G.HS || 1)).toFixed(2)}, gc = vPos.xz / ${(29.9 * (window.G.HS || 1)).toFixed(2)}; // (sized against people: G.HS) // a picture of tarmac is three metres of real ground and one of paving 1.8; a metre is 16.6 pixels of world
@@ -355,8 +432,8 @@ void main(){
   }
   vec3 L = vec3(0.034,0.046,0.074) + vec3(0.036,0.046,0.079) * max(dot(n, ${MOON}), 0.0) + vec3(0.01,0.01,0.02) * n.y, S = vec3(0.0);
   L += vec3(0.5, 0.56, 0.75) * uFlash * (0.45 + 0.55 * max(n.y, 0.0)); // lightning
-  vec3 lm = texture(uLM, vPos.xz / uWorld).rgb;
-  L += lm * 1.9 * clamp(1.0 - (vPos.y - 40.0) / 170.0, 0.0, 1.0) * (0.6 + 0.4 * max(n.y, 0.0));
+  vec3 lm = texture(uLM, vPos.xz / uWorld).rgb * (1.0 - smoothstep(0.0, 140.0, outside));            // (the street-light map stops there too: its last row must not be smeared out to sea)
+  L += lm * ${STREET} * clamp(1.0 - (vPos.y - 40.0) / 170.0, 0.0, 1.0) * (0.6 + 0.4 * max(n.y, 0.0));
   for (int i = 0; i < ${MAXL}; i++) {
     if (i >= uLN) break;
     vec3 d = uLP[i].xyz - vPos; float r = length(d), a = max(0.0, 1.0 - r / uLP[i].w);
@@ -407,15 +484,36 @@ void main(){
     float bead = smoothstep(0.84, 0.95, noise(vObj.xz * 9.0 + vObj.y * 6.3)) * (vGloss > 1.5 ? 0.5 : 0.3 * max(n.y, 0.0)) * smoothstep(260.0, 60.0, dist);
     fr = min(1.0, fr + (vGloss > 1.5 ? 0.07 : 0.1) + bead * 0.35);
   }
+  if (weapon) {
+    float grain = noise(vec2(vObj.x*13.0, vObj.y*160.0 + vObj.z*103.0));
+    base *= 0.91 + 0.18 * grain;
+    env = texture(uLM, (vPos.xz + rv.xz * 105.0) / uWorld).rgb;
+    env += vec3(0.09,0.13,0.19) * smoothstep(-0.4,0.65,rv.y);
+    fr = (steel ? 0.14 : 0.045) + 0.38 * fr;
+    gloss = steel ? 0.52 : 0.19;
+    S *= 0.38;
+  }
   vec3 inside = vec3(0.0);
   if (vGloss > 1.5 && uCab.w > 0.5) inside = cabin(vObj, normalize(transpose(mat3(uModel)) * dir) + 1e-5, dir / dist, lm) * (1.0 - fr) * 0.8; // car glass is a window, not a black panel
-  vec3 c = base * L + base * em + t.rgb * glow + (S + (env + sky(rv) * 2.5) * fr) * gloss + inside;
+  vec3 c = base * L + base * em + t.rgb * glow + (S + (env + sky(rv) * 2.5) * fr) * gloss + inside, shine = vec3(0.0);
+  float wetness = uWet > 0.0 ? 1.0 : 0.0, puddle = 0.0, paved = 0.0;
+  if (uWet > 0.0) {
+    paved = max(1.0 - smoothstep(0.01, 0.07, t.g - max(t.r, t.b)), water);
+    puddle = max(smoothstep(0.405, 0.575, noise(vPos.xz * 0.011) * 0.7 + noise(vPos.xz * 0.05) * 0.3), water);
+  }
+  // The baked lamps and neon glint in whatever is wet: drawn out across tarmac and slabs, along the tops of ledges and kerbs and the edges of trim, and hard and small on paint and glass.
+  vec3 level = vec3(0.0, 1.0, 0.0), gn = wetness > 0.5 ? normalize(mix(level, n, 1.0 - 0.7 * puddle)) : n, tx = dFdx(gn), ty = dFdy(gn); float jitter = min(0.4 * (dot(tx, tx) + dot(ty, ty)), 0.1);        // how much the surface turns within this one pixel: that much rougher, or it would sparkle
+  if (solid > 0.5 && water < 0.5 && uAir == 0.0 && uClip < 0.5 && uSign < 0.5 && em < 0.05 && dist < 1000.0 && (wetness > 0.5 || uGrime > 0.5 || steel || vGloss > 0.5)) {
+    float up = smoothstep(0.15, 0.75, n.y), a = wetness > 0.5 ? mix(0.17, 0.36, gRough) : vGloss > 1.5 ? 0.16 : vGloss > 0.5 ? 0.2 + 0.3 * mud : mix(0.34, 0.15, up);
+    float much = wetness > 0.5 ? paved * (1.0 - 0.9 * puddle) : vGloss > 1.5 ? 0.12 : vGloss > 0.5 ? 0.8 - 0.6 * mud : mix(0.45, 1.0, up); // (a puddle shows the lamp itself, so it needs little of this)
+    if (steel) { a = 0.35; much = 0.42; }
+    vec3 lit, l = towardsLight(vPos + n * 4.0, reflect(-v, wetness > 0.5 ? level : n), lit);
+    float g = 0.2 * ggx(gn, v, l, sqrt(a * a + jitter), wetness > 0.5 ? 0.03 : 0.05) * much * clamp(1.0 - (vPos.y - 40.0) / 170.0, 0.0, 1.0) * smoothstep(1000.0, 600.0, dist) * (1.0 - smoothstep(0.0, 140.0, outside)) * (1.0 - lining);
+    shine = lit * 2.8 * g / (1.0 + g);                           // eased over, so that the brightest is the colour of the lamp and not white
+  }
   if (uWet > 0.0) {
     float fres = 0.05 + 0.95 * pow(clamp(1.0 + dir.y / dist, 0.0, 1.0), 3.0);
-    float puddle = smoothstep(0.405, 0.575, noise(vPos.xz * 0.011) * 0.7 + noise(vPos.xz * 0.05) * 0.3);
-    float paved = max(1.0 - smoothstep(0.01, 0.07, t.g - max(t.r, t.b)), water);
-    puddle = max(puddle, water);
-    float k = uWet * paved * (0.085 + 0.915 * puddle) * fres * mix(1.0, 1.3 - gRough, gK * (1.0 - puddle) * 0.8), rip = 0.0; // rough tarmac holds less of a reflection than the water lying on it
+    float k = uWet * paved * (0.38 + 0.62 * puddle) * fres * mix(1.0, 1.3 - gRough, gK * (1.0 - puddle) * 0.8), rip = 0.0; // rough tarmac holds less of a reflection than the water lying on it
     k = mix(k, 0.04 + 0.96 * pow(clamp(1.0 - dot(v, gN), 0.0, 1.0), 5.0), water);                              // open water mirrors almost everything at a low angle and almost nothing straight down
     for (int i = 0; i < 2; i++) { // rings spreading where drops land in the puddles
       vec2 g = vPos.xz * (0.11 + 0.07 * float(i)) + float(i) * 17.3, id = floor(g), f = fract(g) - 0.5 + (vec2(hash(id + 1.7), hash(id + 5.3)) - 0.5) * 0.5;
@@ -426,12 +524,15 @@ void main(){
     vec2 suv = gl_FragCoord.xy / uScreen + rip * 0.012; suv.y = 1.0 - suv.y;
     suv += (vec2(noise(vPos.xz * 0.21 + uTime * 0.7), noise(vPos.zx * 0.21 - uTime * 0.6)) - 0.5) * 0.012 * (1.0 - puddle * 0.7);
     suv += gN.xz * mix(0.052 * (1.0 - puddle * 0.96), 0.1, water);                                                      // and breaks it up, grain by grain
-    vec3 refl = texture(uRefl, suv).rgb;
-    if (water < 0.5 && k > 0.04) {
-      // Broken vertical colour trails across the grain of the asphalt.
-      vec2 offset = vec2(0.001 * gN.x, 0.005 + 0.022 * (1.0 - puddle));
-      vec3 trail = (texture(uRefl, suv + offset).rgb + texture(uRefl, suv - offset).rgb) * 0.5;
-      refl = mix(refl, trail, 0.055 + 0.52 * (1.0 - puddle));
+    vec3 refl = textureLod(uRefl, suv, 0.0).rgb;
+    if (water < 0.5 && k > 0.012) {
+      // Still water is a mirror. Damp tarmac is thousands of small ones, each tipped a little its own way: seen this low, that draws every light out into an
+      // upright streak, the longer the rougher. Five looks along it, each at a copy of the mirror shrunk to match the gap between them, so no light shows five times.
+      float rough = (1.0 - puddle) * mix(0.35, 1.0, gRough), gap = 0.0008 + 0.021 * rough, lod = clamp(log2(gap * uScreen.y * 0.5), 0.0, 4.0), all = 0.0;
+      float grit = (hash(floor(vPos.xz * 2.5)) - 0.5) * gap * smoothstep(420.0, 120.0, dist); // (each bit of grit has its own place along it, which is what breaks the streak up)
+      refl = vec3(0.0);
+      for (int i = -2; i <= 2; i++) { float w = exp(-0.22 * float(i * i)); refl += w * textureLod(uRefl, suv + vec2(gN.x * 0.35, 1.0) * (float(i) * gap + grit), lod).rgb; all += w; }
+      refl /= all;
       float luma = dot(refl,vec3(0.25,0.65,0.10));
       refl = max(vec3(0.0),mix(vec3(luma),refl,1.15))*1.13;
       // Thin oil films follow the wet/dry boundary. The hue shifts with the eye.
@@ -444,14 +545,23 @@ void main(){
     if (water > 0.5) {                                                   // on open water a light is not mirrored as a point: every wave between it and you throws a piece of it, so it runs down towards you in a long broken streak
       for (int i = 1; i <= 4; i++) {
         float o = float(i) * 0.017 * (0.55 + 0.9 * noise(vPos.xz * 0.06 + float(i) * 3.1 + uTime * 0.35));
-        refl += texture(uRefl, suv - vec2(gN.x * 0.03, o)).rgb * (1.0 - 0.15 * float(i)) + texture(uRefl, suv + vec2(gN.z * 0.03, o * 0.35)).rgb * 0.5;
+        refl += textureLod(uRefl, suv - vec2(gN.x * 0.03, o), 0.0).rgb * (1.0 - 0.15 * float(i)) + textureLod(uRefl, suv + vec2(gN.z * 0.03, o * 0.35), 0.0).rgb * 0.5;
       }
       refl *= 1.0 / 4.5;
     }
     c = mix(c * (1.0 - 0.25 * paved * puddle), refl + water * sky(reflect(-v, gN)) * 0.8, clamp(k, 0.0, 0.8 + 0.14 * water)) + rip * (lm + vec3(0.04, 0.05, 0.08)) * 0.3;
     if (water > 0.5) c += (lm * 1.6 + vec3(0.02, 0.03, 0.05)) * (pow(noise(vPos.xz * 1.3 + vec2(uTime * 1.1, -uTime * 0.8)), 9.0) * 3.0 * smoothstep(300.0, 80.0, dist) + pow(noise(vPos.xz * 0.3 + vec2(uTime * 0.5, -uTime * 0.35)), 9.0) * 2.0 * smoothstep(80.0, 300.0, dist) * smoothstep(1100.0, 500.0, dist)); // and the lights of the city break into points on it: fine ones near you, broader glints further out
   }
+  c += shine;
   float fogK = 1.0 - exp(-pow(dist * uFog * (0.82 + 0.4 * noise(vPos.xz * 0.0028 + uTime * 0.012)), 1.6)); // the smog drifts, thicker here, thinner there
+  if (uAir > 0.0) { // the outer towers and what flies between them: the smog lies low, so they stand in it like the streets do, and come up out of it into thinner air. However far off, they never quite go
+    float up = smoothstep(40.0, 900.0, vPos.y);
+    fogK = mix(fogK, 0.86 * (1.0 - exp(-dist * uFog * uAir)), up);
+    if (uGlow < 0.5) { // the air between is a little lit, indigo, so each row stands paler than the one before it; and lights carry through it further than walls do
+      o = vec4(mix(c, smog(dir / dist, lm, vPos.y, dist) + vec3(0.007, 0.012, 0.030) * up, fogK) + (base * em + t.rgb * glow) * fogK * 0.38 * up, 1.0);
+      return;
+    }
+  }
   if (uGlow > 0.5) { o = vec4(c * (1.0 - fogK), 1.0); return; }                                             // light added to the air only fades with distance
   c = mix(c, smog(dir/dist,lm,vPos.y,dist), fogK);                     // the haze takes the colour of the lights beneath it
   o = vec4(c, vCol.a);
@@ -594,6 +704,24 @@ vec3 bump(vec3 n, float hgt){
   vec3 sx = dFdx(vPos), sy = dFdy(vPos), r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1);
   return normalize(abs(det) * n - sign(det) * (dFdx(hgt) * r1 + dFdy(hgt) * r2) + n * 1e-9);
 }
+// Rain on something smooth and upright, p along and up it in world units. Returns how far the water tips the surface along and up, and (z) how much of it there is:
+// beads that cling, and the odd one that has grown heavy and runs, wandering as it goes and leaving a wet trail that thins out above it.
+vec3 rain(vec2 p, float beads){
+  vec3 w = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    float lane = 2.3 + 1.9 * float(i), id = floor(p.x / lane), h = hash(vec2(id, 3.7 + 11.0 * float(i)));
+    float y = fract(p.y / 46.0 + uTime * (0.10 + 0.17 * h) + h * 7.0), x = (fract(p.x / lane) - 0.5 + (h - 0.5) * 0.5) * lane + 0.24 * sin(p.y * 0.31 + h * 40.0) + 0.1 * sin(p.y * 1.1 + h * 17.0);
+    float wide = mix(0.34, 0.15, smoothstep(0.0, 0.05, y)), m = smoothstep(wide, 0.0, abs(x)) * (exp(-y * 5.0) + smoothstep(0.985, 1.0, y)) * step(0.4, h);
+    w += vec3(x / wide * m, 0.0, m);
+  }
+  if (beads > 0.0) {
+    vec2 c = p * vec2(1.05, 0.9), o = fract(c) - 0.5; float h = hash(floor(c)), r = 0.1 + 0.16 * fract(h * 7.0);
+    o -= (vec2(fract(h * 13.0), fract(h * 29.0)) - 0.5) * 0.5;
+    float m = step(0.5, h) * smoothstep(r, r * 0.4, length(o)) * beads;
+    w += vec3(o / r * m, m * 0.6);
+  }
+  return w;
+}
 void main(){
   if (uClip > 0.5 && vPos.y < 0.0) discard;
   vec3 n = normalize(vNor), T = vec3(n.z, 0.0, -n.x), dir = vPos - uEye; float dist = length(dir); vec3 V = dir / dist;
@@ -698,12 +826,15 @@ void main(){
   // Light: the baked street light has no direction of its own, so one is read off it — it comes from in front, from above,
   // and from whichever side the street is brighter. That is what lets relief and wet surfaces catch it.
   vec3 streetLight = texture(uLM, (vPos.xz + n.xz*9.0) / uWorld).rgb;
-  vec3 lmc = streetLight * 1.9 * clamp(1.0 - (vPos.y - 40.0) / 170.0, 0.0, 1.0);
+  vec3 lmc = streetLight * ${STREET} * clamp(1.0 - (vPos.y - 40.0) / 170.0, 0.0, 1.0);
   float la = lum(texture(uLM, (vPos.xz + T.xz * 16.0) / uWorld).rgb), lb = lum(texture(uLM, (vPos.xz - T.xz * 16.0) / uWorld).rgb);
   vec3 Ld = normalize(n * 0.7 + vec3(0.0, 0.6, 0.0) + T * clamp((la - lb) / (la + lb + 0.03), -1.0, 1.0)), Hh = normalize(Ld - V);
   vec3 Lf = lightAt(vPos, n), glint = lmc + vec3(0.04, 0.05, 0.09) + vec3(0.5, 0.56, 0.75) * uFlash;
   float rel = clamp(1.0 + 1.3 * (dot(nn, Ld) - dot(n, Ld)), 0.35, 1.9);
   gloss *= 0.65 + 0.7 * grime;                                                                                          // rain has wetted some of the wall more than the rest
+  bool sleek = (style > 0.5 && style < 1.5) || shop; vec3 wet = vec3(0.0);                                               // polished cladding, shopfronts and every pane: water runs down those in threads
+  if ((sleek || glass) && pw < 0.5 && uClip < 0.5) wet = rain(wp, 1.0 - smoothstep(0.05, 0.2, pw)) * (1.0 - smoothstep(0.2, 0.5, pw));
+  if (sleek) { nn = normalize(nn + (T * wet.x + vec3(0.0, 1.0, 0.0) * wet.y) * 0.4); gloss += 0.5 * wet.z; }
   vec3 c = alb * Lf * rel + glint * pow(max(dot(nn, Hh), 0.0), 26.0) * gloss + emit;
 
   // The window. The glass sits back in the wall, so what shows in the opening depends on the angle it is seen from:
@@ -734,7 +865,7 @@ void main(){
         float frame = 1.0 - st(0.0, bars, pw);
         vec3 fc = style < 0.5 ? vec3(0.2, 0.13, 0.09) : fract(seed * 13.0 + cell.y * 0.37) < 0.55 ? vec3(0.10, 0.11, 0.13) : vec3(0.34, 0.35, 0.37);   // timber, dark anodised, or bare aluminium
         vec3 frameC = fc * Lf * (0.8 + 0.4 * st(0.0, bars + 0.25, pw)) + glint * pow(max(dot(n, Hh), 0.0), 14.0) * (style < 0.5 ? 0.1 : 0.45);
-        vec3 rc = room(q, vec3(dot(V, T), V.y, -dot(V, n)), vec3(ws, deep), h, shop, fine, max(0.002,px*1.15));
+        vec3 rc = room(clamp(q + wet.xy * 0.02, 0.0, 1.0), vec3(dot(V, T), V.y, -dot(V, n)), vec3(ws, deep), h, shop, fine, max(0.002,px*1.15));
         float h3 = fract(h * 57.0);
         float tv = noise(vec2(uTime*3.8,h*97.0));
         vec3 lamp = h3 < 0.49 ? vec3(1.0,0.51,0.14) : h3 < 0.81 ? vec3(0.36,0.83,1.0)
@@ -746,8 +877,8 @@ void main(){
         }
         inside *= 1.0 - 0.3 * smoothstep(0.9, 1.0, q.y);                                                           // the head of the opening shades the top of the pane
         float fres = 0.05 + 0.95 * pow(clamp(1.0 + dot(V, n), 0.0, 1.0), 5.0);
-        vec3 R = reflect(V, n);
-        vec3 refl = (sky(R) * 2.5 + texture(uLM, (vPos.xz + R.xz * 70.0) / uWorld).rgb * 0.45 + lmc * 0.06) * mix(0.87, 0.75 + 0.25 * noise(vec2(u * 40.0, v * 6.0 - uTime * 0.3)), fine); // the lit street and the sky in the glass, rain running down it
+        vec3 R = reflect(V, normalize(n + (T * wet.x + vec3(0.0, 1.0, 0.0) * wet.y) * 0.34));                            // each thread of water and bead bends what the pane mirrors
+        vec3 refl = (sky(R) * 2.5 + texture(uLM, (vPos.xz + R.xz * 70.0) / uWorld).rgb * 0.45 + lmc * 0.06) * (0.9 + 0.7 * wet.z); // the lit street and the sky in the glass, and the water on it catching more of both
         gc = mix(inside * (1.0 - fres * 0.85) + refl * (0.18 + fres*0.8), frameC, frame);
         if (shop && h2 < 0.4) {
           vec3 neon = tradeColor[trade(h)];
@@ -795,27 +926,53 @@ void main(){
   if (t.a < 0.3) discard;
   vec3 n = normalize(vNor), alb = t.rgb / max(t.a, 0.4) * vCol.rgb, dir = vPos - uEye; float dist = length(dir);
   vec3 L = lightAt(vPos, n) + texture(uLM, vPos.xz / uWorld).rgb * 0.55; // light also comes through the leaves from behind
+  // Catch cool skylight on the outside of the crown. Keep the
+  // undersides and the path below in the original pool of shadow.
+  float crown = max(0.0, 0.40 + 0.55*n.y + 0.32*dot(n, ${MOON}));
+  float rim = 1.0 - abs(dot(n, dir / dist));
+  L += vec3(0.13, 0.24, 0.31) * crown * (0.62 + rim*rim);
   o = vec4(mix(alb * L, sky(dir / dist), 1.0 - exp(-pow(dist * uFog, 1.6))), 1.0);
 }`;
   // Ambient occlusion: corners, the foot of walls and the ground under things are darker, worked out from the depth buffer.
+  // It is worked out at half size. FAR_AT turns a point of the screen into how far off it is, always reading the same one of the four
+  // pixels each half-size one covers (a point that falls exactly between two would otherwise pick either, as rounding has it).
+  // Depth samplers are marked highp because a sampler is lowp unless told otherwise, and sums done on what it returns may then be
+  // done in 16 bits: FAR overflows, and everything past a few metres comes out in steps.
+  const FAR_AT = tex => `float farAt(vec2 uv){ float z = texture(${tex}, (floor(uv / uPx + 0.25) + 0.5) * uPx).r * 2.0 - 1.0; return ${DEPTH('z')}; }`;
   const AO_FS = `#version 300 es
 precision highp float;
-in vec2 vN; uniform sampler2D uSrc; uniform vec2 uTan, uPx; out vec4 o;
-float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-vec3 at(vec2 uv){ uv = (floor(uv / uPx) + 0.5) * uPx; float z = texture(uSrc, uv).r * 2.0 - 1.0, d = 54000.0 / (9003.0 - z * 8997.0); return vec3((uv * 2.0 - 1.0) * uTan * d, -d); }
+in vec2 vN; uniform highp sampler2D uSrc; uniform vec2 uTan, uPx; out vec4 o;
+${FAR_AT('uSrc')}
+vec3 at(vec2 uv){ float d = farAt(uv); return vec3(((floor(uv / uPx + 0.25) + 0.5) * uPx * 2.0 - 1.0) * uTan * d, -d); }
 void main(){
   vec2 uv = vN * 0.5 + 0.5;
-  if (texture(uSrc, uv).r > 0.99995) { o = vec4(1.0); return; }
-  vec3 p = at(uv), a = at(uv + vec2(uPx.x, 0.0)) - p, b = p - at(uv - vec2(uPx.x, 0.0)), c = at(uv + vec2(0.0, uPx.y)) - p, d = p - at(uv - vec2(0.0, uPx.y));
+  vec3 p = at(uv);
+  if (-p.z > 1400.0) { o = vec4(1.0); return; }
+  vec3 a = at(uv + vec2(uPx.x, 0.0)) - p, b = p - at(uv - vec2(uPx.x, 0.0)), c = at(uv + vec2(0.0, uPx.y)) - p, d = p - at(uv - vec2(0.0, uPx.y));
   vec3 n = normalize(cross(abs(a.z) < abs(b.z) ? a : b, abs(c.z) < abs(d.z) ? c : d));
-  float rot = hash(gl_FragCoord.xy) * 6.2832, occ = 0.0, R = 11.0;
-  for (int i = 0; i < 12; i++) {
-    float ang = rot + float(i) * 2.3999, r = R * sqrt((float(i) + 0.5) / 12.0);
-    vec3 q = at(uv + vec2(cos(ang), sin(ang)) * r / (uTan * -p.z) * 0.5) - p;
+  float rot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832, occ = 0.0, R = 10.0; // a turn that differs evenly from pixel to pixel, so the blur takes all of it out again
+  for (int i = 0; i < 12; i++) { // closer together towards the middle: what touches counts for more than what is merely near
+    float k = (float(i) + 0.5) / 12.0, ang = rot + float(i) * 2.3999;
+    vec3 q = at(uv + vec2(cos(ang), sin(ang)) * R * pow(k, 0.8) / (uTan * -p.z) * 0.5) - p;
     float dd = dot(q, q);
-    occ += max(dot(n, q) / sqrt(dd + 0.01) - 0.2, 0.0) * smoothstep(R * R * 3.0, R * R * 0.3, dd) * step(1.5, dd);
+    occ += max(dot(n, q) / sqrt(dd + 0.01) - 0.14, 0.0) * smoothstep(R * R * 2.2, R * R * 0.15, dd) * smoothstep(0.02, 0.3, dd);
   }
-  o = vec4(vec3(mix(clamp(1.0 - occ / 12.0 * 2.6, 0.0, 1.0), 1.0, smoothstep(500.0, 1400.0, -p.z))), 1.0);
+  o = vec4(vec3(mix(clamp(1.0 - occ / 12.0 * 4.0, 0.0, 1.0), 1.0, smoothstep(500.0, 1400.0, -p.z))), 1.0);
+}`;
+  // Its blur, across and then down. It only mixes what lies on one surface: each neighbour counts by how near it is to where this
+  // surface would be there, going by its slope (or a street seen at a low angle would be all edges).
+  const SMOOTH_FS = `#version 300 es
+precision highp float;
+in vec2 vN; uniform sampler2D uSrc; uniform highp sampler2D uDepth; uniform vec2 uDir, uPx; out vec4 o;
+${FAR_AT('uDepth')}
+void main(){
+  vec2 uv = vN * 0.5 + 0.5;
+  float z = farAt(uv), a = farAt(uv + uDir) - z, b = z - farAt(uv - uDir), slope = abs(a) < abs(b) ? a : b, sum = 0.0, all = 0.0;
+  for (int i = -3; i <= 3; i++) {
+    float k = float(i), w = exp(-k * k * 0.16 - abs(farAt(uv + uDir * k) - z - slope * k) / (0.25 + z * 0.004));
+    sum += w * texture(uSrc, uv + uDir * k).r; all += w;
+  }
+  o = vec4(vec3(sum / all), 1.0);
 }`;
   const SKY_VS = `#version 300 es
 out vec2 vN;
@@ -857,6 +1014,7 @@ void main(){
     bool flare = uPx.x < 0.0;
     float knee = flare ? smoothstep(1.04,1.72,l) : smoothstep(0.56,1.34,l);
     float gain = knee / (1.0+max(l-1.0,0.0)*0.48);
+    gain *= mix(0.45, 1.0, smoothstep(0.08, 0.5, 1.0 - min(s.r, min(s.g, s.b)) / max(l, 1e-4))); // colour glows; a glint off wet paint, or anything else near white, hardly does
     c += s * gain * w;
     wsum += w;
   }
@@ -898,7 +1056,7 @@ void main(){
 }`;
   const COMP_FS = `#version 300 es
 precision highp float;
-in vec2 vN; uniform sampler2D uSrc, uBloom, uAO, uStreak, uDepth; uniform vec2 uRes; uniform float uTime, uFocus; uniform vec4 uPulse; out vec4 o;
+in vec2 vN; uniform sampler2D uSrc, uBloom, uAO, uStreak; uniform highp sampler2D uDepth; uniform vec2 uRes; uniform float uTime, uFocus; uniform vec4 uPulse; out vec4 o;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float rain(vec2 uv, float sc, float sp){
   // Drift with the wind. Each column has its own phase, terminal speed and streak length.
@@ -911,14 +1069,26 @@ float rain(vec2 uv, float sc, float sp){
   float tail = smoothstep(0.04, 0.11, f.y) * (1.0 - smoothstep(0.11, 0.28 + seed * 0.37, f.y));
   return smoothstep(0.83, 0.99, h) * shaft * tail;
 }
+// The half-size occlusion at full size: each pixel takes it from those of the four around it that are as far off as it is. A thin rail that none of them caught has none.
+float occlusion(vec2 uv, float depth){
+  ivec2 size = textureSize(uAO, 0); vec2 p = uv * vec2(size) - 0.5, f = fract(p); float sum = 1e-3, all = 1e-3;
+  for (int i = 0; i < 4; i++) {
+    ivec2 k = ivec2(i & 1, i >> 1), c = clamp(ivec2(floor(p)) + k, ivec2(0), size - 1);
+    float z = texelFetch(uDepth, c * 2 + 1, 0).r * 2.0 - 1.0, w = (k.x == 1 ? f.x : 1.0 - f.x) * (k.y == 1 ? f.y : 1.0 - f.y) + 0.02;
+    w *= exp(-abs(${DEPTH('z')} - depth) / (0.25 + depth * 0.006));
+    sum += w * texelFetch(uAO, c, 0).r; all += w;
+  }
+  return sum / all;
+}
 void main(){
   vec2 uv = vN * 0.5 + 0.5;
+  float depth = ${DEPTH('(texture(uDepth, uv).r * 2.0 - 1.0)')};
   float radius = length(vN * vec2(0.92, 1.0));
   float edge = smoothstep(0.4, 1.32, radius);
   float impact = uPulse.w;
   vec2 fr = vN * edge * (0.36 + impact * 0.84 + uFocus * 0.37) / uRes;
   vec3 c = vec3(texture(uSrc, uv - fr).r, texture(uSrc, uv).g, texture(uSrc, uv + fr).b);
-  c *= mix(1.0, texture(uAO, uv).r, mix(0.84, 0.12, smoothstep(0.5, 1.4, max(c.r, max(c.g, c.b)))));
+  c *= mix(1.0, occlusion(uv, depth), mix(0.84, 0.12, smoothstep(0.5, 1.4, max(c.r, max(c.g, c.b)))));
   vec3 halo = texture(uBloom, uv).rgb;
   vec3 streak = texture(uStreak, uv).rgb;
   float peak = max(halo.r, max(halo.g, halo.b));
@@ -927,19 +1097,18 @@ void main(){
   float flarePower = max(streak.r,max(streak.g,streak.b));
   vec3 flareTint = mix(vec3(0.03,0.80,1.0),vec3(1.0,0.055,0.18),smoothstep(-0.1,0.16,streak.r-streak.b));
   c += (streak*0.15 + flareTint*flarePower*0.16)*smoothstep(0.012,0.105,flarePower);
-  float depth = 54000.0 / (9003.0 - (texture(uDepth, uv).r * 2.0 - 1.0) * 8997.0);
   float drops = rain(uv, 1.0, 17.0) * 0.15 * smoothstep(18.0, 55.0, depth)
               + rain(uv + 0.37, 1.75, 21.0) * 0.08 * smoothstep(45.0, 110.0, depth);
   c += drops * (vec3(0.34,0.54,0.72) + min(halo, vec3(1.5)));
   // A shared ACES shoulder rolls high-energy RGB towards its original hue.
-  c = max(vec3(0.0), c*1.24-0.0015);
+  c = max(vec3(0.0), c*1.24-0.0032);
   float hi = max(0.0001,max(c.r,max(c.g,c.b)));
   vec3 hue = c/hi;
   vec3 film = (c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14);
   float shoulder = max(film.r,max(film.g,film.b));
   c = mix(film,hue*shoulder,0.67*smoothstep(0.36,2.4,hi));
   float lum = dot(c,vec3(0.24,0.66,0.10));
-  c = mix(vec3(lum),c,1.10);
+  c = mix(vec3(lum),c,1.15);
   // The split tone is multiplicative at the toe so absolute black stays black.
   c *= mix(vec3(0.91,1.055,1.095),vec3(1.06,1.004,0.965),smoothstep(0.035,0.6,lum));
   c += vec3(0.023,-0.006,0.0)*lum*(1.0-lum);
@@ -951,7 +1120,7 @@ void main(){
     vec2 pixel = 1.0/uRes;
     vec4 zd = vec4(texture(uDepth,uv+vec2(pixel.x,0.0)).r,texture(uDepth,uv-vec2(pixel.x,0.0)).r,
                    texture(uDepth,uv+vec2(0.0,pixel.y)).r,texture(uDepth,uv-vec2(0.0,pixel.y)).r);
-    vec4 dd = abs(54000.0/(9003.0-(zd*2.0-1.0)*8997.0)-depth)/max(1.0,depth);
+    vec4 dd = abs(${DEPTH('(zd * 2.0 - 1.0)')}-depth)/max(1.0,depth);
     float contour = smoothstep(0.024,0.16,max(max(dd.x,dd.y),max(dd.z,dd.w)));
     // Two staggered lattices form a hexagonal mask on the lens perimeter.
     vec2 cell = vec2(1.0,1.73205), p = gl_FragCoord.xy/(uRes.y*0.036);
@@ -984,7 +1153,7 @@ void main(){
     return p;
   }
   const uni = (p, names) => Object.fromEntries(names.map(n => [n, gl.getUniformLocation(p, n)]));
-  const mainP = program(VS, FS), u = uni(mainP, ['uVP', 'uTex', 'uLM', 'uRefl', 'uEye', 'uWorld', 'uScreen', 'uFog', 'uWet', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN', 'uModel', 'uPaint', 'uCab', 'uCab2', 'uSign', 'uGlow', 'uGrime', 'uGA', 'uGAn', 'uGC', 'uGCn', 'uDet', 'uTile']);
+  const mainP = program(VS, FS), u = uni(mainP, ['uVP', 'uTex', 'uLM', 'uRefl', 'uEye', 'uWorld', 'uScreen', 'uFog', 'uAir', 'uWet', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN', 'uModel', 'uPaint', 'uCab', 'uCab2', 'uSign', 'uGlow', 'uGrime', 'uGA', 'uGAn', 'uGC', 'uGCn', 'uDet', 'uTile']);
   const skinP = program(CHAR_VS, charFS()), uk = uni(skinP, ['uVP', 'uTex', 'uLM', 'uRefl', 'uEye', 'uWorld', 'uScreen', 'uFog', 'uWet', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN'].concat(['uB', 'uPal', 'uFit', 'uFit2', 'uFit3', 'uAcc', 'uMode', 'uLook']));
   const PASS = ['uVP', 'uTex', 'uLM', 'uEye', 'uWorld', 'uFog', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN', 'uModel', 'uPaint', 'uFlash'];
   const facP = program(VS, FACADE_FS), uf = uni(facP, PASS);
@@ -995,10 +1164,12 @@ void main(){
   const skyP = program(SKY_VS, SKY_FS), us = uni(skyP, ['uR', 'uU', 'uF', 'uTan', 'uTime', 'uFlash']);
   const brightP = program(SKY_VS, BRIGHT_FS), ub = uni(brightP, ['uSrc', 'uPx']);
   const blurP = program(SKY_VS, BLUR_FS), ul = uni(blurP, ['uSrc', 'uDir']);
+  const smoothP = program(SKY_VS, SMOOTH_FS), uo = uni(smoothP, ['uSrc', 'uDepth', 'uDir', 'uPx']);
   const downP = program(SKY_VS, DOWN_FS), ud = uni(downP, ['uSrc', 'uPx']), upP = program(SKY_VS, UP_FS), uu = uni(upP, ['uSrc', 'uPx', 'uK']);
   const compP = program(SKY_VS, COMP_FS), uc = uni(compP, ['uSrc', 'uBloom', 'uAO', 'uStreak', 'uDepth', 'uRes', 'uTime', 'uFocus', 'uPulse']);
   for (const [prog, U] of [[skinP, uk], [facP, uf], [leafP, uv_], [mainP, u]]) { gl.useProgram(prog); gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uLM, 1); gl.uniform1i(U.uRefl, 2); }
   gl.useProgram(mainP); gl.uniform1i(u.uGA, 4); gl.uniform1i(u.uGAn, 5); gl.uniform1i(u.uGC, 6); gl.uniform1i(u.uGCn, 7); gl.uniform1i(u.uTile, 3);
+  gl.useProgram(smoothP); gl.uniform1i(uo.uSrc, 0); gl.uniform1i(uo.uDepth, 1);
   gl.useProgram(compP); gl.uniform1i(uc.uSrc, 0); gl.uniform1i(uc.uBloom, 1); gl.uniform1i(uc.uAO, 2); gl.uniform1i(uc.uStreak, 3); gl.uniform1i(uc.uDepth, 4);
 
   // ------------------------------------------------------------ textures
@@ -1026,6 +1197,13 @@ void main(){
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    finish(false, false);
+    return t;
+  };
+  G.texLight = function (w, h, rgb) { // the street-light map: three half-floats a texel, so that light can be brighter than 1 (every WebGL 2 browser can read and smooth these)
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16F, w, h, 0, gl.RGB, gl.FLOAT, rgb);
     finish(false, false);
     return t;
   };
@@ -1198,11 +1376,50 @@ void main(){
     gl.bufferData(gl.ARRAY_BUFFER, batch.a.subarray(0, batch.n * STRIDE), gl.DYNAMIC_DRAW);
     m.n = batch.n;
   };
+  // Static city batches follow construction order. Keep nearby triangles together
+  // without duplicating vertex buffers or changing the order of coplanar decals.
+  const multiDraw = gl.getExtension('WEBGL_multi_draw');
+  G.cityMesh = function (batch) {
+    const mesh = G.mesh(batch);
+    if (!multiDraw || batch.n < 10000) return mesh;
+    const ranges = [], a = batch.a;
+    for (let start = 0, end; start < batch.n; start = end) {
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (end = start; end < batch.n; end++) {
+        const i = end * STRIDE, x = a[i], y = a[i+1], z = a[i+2];
+        if (end-start >= 96 && end % 3 === 0 &&
+            (x < x1-768 || x > x0+768 || z < z1-768 || z > z0+768)) break;
+        x0 = Math.min(x0,x); y0 = Math.min(y0,y); z0 = Math.min(z0,z);
+        x1 = Math.max(x1,x); y1 = Math.max(y1,y); z1 = Math.max(z1,z);
+      }
+      ranges.push({start, end, x0, y0, z0, x1, y1, z1});
+    }
+    return Object.assign(mesh, {ranges, firsts:new Int32Array(ranges.length), counts:new Int32Array(ranges.length)});
+  };
+  // Extract side planes from the current pass, including the reflected camera.
+  // A box is outside only when even its furthest corner is behind a plane.
+  const planes = Array.from({length:4}, () => new Float32Array(4));
+  function drawCity(m) {
+    const {ranges, firsts, counts} = m;
+    let n = 0, last = -1;
+    next: for (const b of ranges) {
+      for (let i = 0; i < 4; i++) {
+        const p = planes[i];
+        if (p[0]*(p[0]>0 ? b.x1 : b.x0) + p[1]*(p[1]>0 ? b.y1 : b.y0) +
+            p[2]*(p[2]>0 ? b.z1 : b.z0) + p[3] < -1) continue next;
+      }
+      if (last !== b.start) firsts[n++] = b.start;
+      counts[n-1] = b.end - firsts[n-1];
+      last = b.end;
+    }
+    if (n) multiDraw.multiDrawArraysWEBGL(gl.TRIANGLES, firsts, 0, counts, 0, n);
+  }
   G.draw = function (m, tex, first = 0, count = m.n - first) {
     if (count <= 0) return;
     gl.bindTexture(gl.TEXTURE_2D, tex || white);
     gl.bindVertexArray(m.vao);
-    gl.drawArrays(gl.TRIANGLES, first, count);
+    if (m.ranges && first === 0 && count === m.n) drawCity(m);
+    else gl.drawArrays(gl.TRIANGLES, first, count);
   };
 
   // ------------------------------------------------------------ camera and frame
@@ -1260,6 +1477,7 @@ void main(){
     bw = cv.width = w; bh = cv.height = h;
     const q = (n, d) => Math.max(8, Math.round(n / d));
     tg = { scene: msaa(w, h), flat: target(w, h, 'tex'), ao1: target(q(w, 2), q(h, 2), false), ao2: target(q(w, 2), q(h, 2), false), refl: target(q(w, 2), q(h, 2), true), s1: target(q(w, 8), q(h, 8), false), s2: target(q(w, 8), q(h, 8), false) };
+    gl.bindTexture(gl.TEXTURE_2D, tg.refl.t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); // (its smaller copies, for rough ground, are made afresh each frame in glPass)
     for (let i = 0; i < 6; i++) tg['m' + i] = target(q(w, 2 << i), q(h, 2 << i), false); // the glow's steps: a half, a quarter … a sixty-fourth of the frame
   }
 
@@ -1271,8 +1489,11 @@ void main(){
     const mirror = kind === 'mirror', T = mirror ? tg.refl : tg.scene;
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.f); gl.viewport(0, 0, T.w, T.h);
     if (mirror) { eye = [eye[0], -eye[1], eye[2]]; at = [at[0], -at[1], at[2]]; }
-    persp(P, fovy, bw / bh, 3, 9000); look(V, eye, at); mul(VP, P, V);
+    persp(P, fovy, bw / bh, NEAR, FAR); look(V, eye, at); mul(VP, P, V);
     if (!mirror) VPm.set(VP);
+    if (multiDraw) for (let i = 0; i < 4; i++) {
+      for (let k = 0; k < 4; k++) planes[i][k] = VP[k*4+3] + (i%2 ? -1 : 1) * VP[k*4+(i>>1)];
+    }
     gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.DEPTH_TEST);
@@ -1295,6 +1516,7 @@ void main(){
     }
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.lightTex);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, mirror ? white : tg.refl.t);
+    if (!mirror) gl.generateMipmap(gl.TEXTURE_2D);
     if (tileOf !== G.map && G.map) { // the map as a picture, one texel a tile, for the ground to ask what it is standing on
       const W = Math.round(G.WORLD_W / G.TS), H = Math.round(G.WORLD_H / G.TS), d = new Uint8Array(W * H * 4);
       for (let i = 0; i < W * H; i++) { d[i * 4] = G.map[i]; d[i * 4 + 3] = 255; }
@@ -1309,7 +1531,7 @@ void main(){
     gl.activeTexture(gl.TEXTURE0);
   };
   G.glWet = v => gl.uniform1f(u.uWet, v);
-  G.glFog = v => gl.uniform1f(u.uFog, v);
+  G.glAir = v => gl.uniform1f(u.uAir, v);                       // above 0 while the outer towers and air traffic are drawn: the share of the street's fog there is high up
   G.glAdd = function (on) { // while on, what is drawn is light added on top of the scene (glows, dust in a beam)
     gl.uniform1f(u.uGlow, on ? 1 : 0); gl.blendFunc(on ? gl.ONE : gl.SRC_ALPHA, on ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
   };
@@ -1326,7 +1548,7 @@ void main(){
     if (tex) gl.bindTexture(gl.TEXTURE_2D, tex);
   };
   G.glLeaf = function (on, tex) { gl.useProgram(on ? leafP : mainP); if (on) gl.bindTexture(gl.TEXTURE_2D, tex); }; // foliage
-  G.drawRaw = function (m) { if (m && m.n) { gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); } }; // draw without changing texture
+  G.drawRaw = function (m) { if (m && m.n) { gl.bindVertexArray(m.vao); if (m.ranges) drawCity(m); else gl.drawArrays(gl.TRIANGLES, 0, m.n); } }; // draw without changing texture
   const IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   G.drawAt = function (m, model, paint, tex) { // draw a mesh built around the origin somewhere else, with its paintwork in `paint` (and its own picture, if it has one)
     gl.uniformMatrix4fv(u.uModel, false, model); gl.uniform3fv(u.uPaint, paint);
@@ -1364,8 +1586,8 @@ void main(){
     gl.blitFramebuffer(0, 0, bw, bh, 0, 0, bw, bh, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(null);
     tri(tg.ao1, aoP); gl.bindTexture(gl.TEXTURE_2D, tg.flat.d); gl.uniform2fv(ua.uTan, lastTan); gl.uniform2f(ua.uPx, 1 / bw, 1 / bh); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    tri(tg.ao2, blurP); gl.bindTexture(gl.TEXTURE_2D, tg.ao1.t); gl.uniform2f(ul.uDir, 1 / tg.ao1.w, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    tri(tg.ao1, blurP); gl.bindTexture(gl.TEXTURE_2D, tg.ao2.t); gl.uniform2f(ul.uDir, 0, 1 / tg.ao1.h); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tg.flat.d); gl.activeTexture(gl.TEXTURE0);
+    for (const [T, S, dx, dy] of [[tg.ao2, tg.ao1, 1, 0], [tg.ao1, tg.ao2, 0, 1]]) { tri(T, smoothP); gl.bindTexture(gl.TEXTURE_2D, S.t); gl.uniform2f(uo.uPx, 1 / bw, 1 / bh); gl.uniform2f(uo.uDir, dx / S.w, dy / S.h); gl.drawArrays(gl.TRIANGLES, 0, 3); }
     tri(tg.m0, brightP); gl.bindTexture(gl.TEXTURE_2D, tg.flat.t); gl.uniform2f(ub.uPx, 1 / bw, 1 / bh); gl.drawArrays(gl.TRIANGLES, 0, 3);
     for (let i = 1; i < 6; i++) { const S = tg['m' + (i - 1)]; tri(tg['m' + i], downP); gl.bindTexture(gl.TEXTURE_2D, S.t); gl.uniform2f(ud.uPx, 1 / S.w, 1 / S.h); gl.drawArrays(gl.TRIANGLES, 0, 3); }
     // streaks: only the very brightest (a negative pixel size tells the bright pass to raise its threshold), smeared sideways three times, wider each time

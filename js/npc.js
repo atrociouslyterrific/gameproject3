@@ -8,12 +8,61 @@
   G.FOV = 0.72; G.VIS_LIT = 225; G.VIS_DARK = 0.42;
   const ACTIVE = 1000; // NPCs further than this from the player are frozen
 
+  // NPC clearance only. Index each post in the few tiles its footprint
+  // touches so checking a step never requires scanning the whole city.
+  const furniture = new Map();
+  G.npcObstacle = (x, y, radius = 10) => {
+    const post = {x, y, r2:radius*radius};
+    for (let j = Math.floor((y-radius)/TS); j <= Math.floor((y+radius)/TS); j++)
+      for (let i = Math.floor((x-radius)/TS); i <= Math.floor((x+radius)/TS); i++) {
+        const key = j*G.MW+i;
+        if (!furniture.has(key)) furniture.set(key, []);
+        furniture.get(key).push(post);
+      }
+  };
+  for (const p of G.props) {
+    if (p.type === 'lamp' || p.type === 'chochin') G.npcObstacle(p.x,p.y);
+    if (p.type === 'torii') for (const side of [-30,30]) G.npcObstacle(p.x+side,p.y,11);
+  }
+  function obstacle(x,y) {
+    const list = furniture.get(Math.floor(y/TS)*G.MW+Math.floor(x/TS));
+    if (list) for (const p of list) if ((x-p.x)**2+(y-p.y)**2 < p.r2) return p;
+    return null;
+  }
+  // Prefer the original position. A blocked tile centre gets a stable
+  // alternative without changing the RNG sequence or shared site definitions.
+  G.npcSpot = point => {
+    const {x,y} = point;
+    if (!obstacle(x,y)) return point;
+    const tx = Math.floor(x/TS), ty = Math.floor(y/TS);
+    let best, score = Infinity;
+    for (let j=-12; j<=12; j+=4) for (let i=-12; i<=12; i+=4) {
+      const X = (tx+0.5)*TS+i, Y = (ty+0.5)*TS+j, d = (X-x)**2+(Y-y)**2;
+      if (d < score && G.free(X,Y,8) && !obstacle(X,Y)) {
+        best = { ...point, x:X, y:Y }; score = d;
+      }
+    }
+    return best || point;
+  };
+  G.npcStep = (n,dx,dy) => {
+    const x=n.x+dx, y=n.y+dy, post=obstacle(x,y);
+    if (!post) { n.x=x; n.y=y; return; }
+    // Move along the tangent facing the destination. Keep the step length.
+    const rx=n.x-post.x, ry=n.y-post.y, len=Math.hypot(rx,ry);
+    if (len < 0.001) { Object.assign(n,G.npcSpot({x:n.x,y:n.y})); return; }
+    const k=Math.hypot(dx,dy)/len * (rx*dy-ry*dx < 0 ? -1 : 1);
+    for (const t of [k,-k]) {
+      const X=n.x-ry*t, Y=n.y+rx*t;
+      if (G.free(X,Y,n.r) && !obstacle(X,Y)) { n.x=X; n.y=Y; return; }
+    }
+  };
+
   G.makeNpc = (kind, x, y, o = {}) => Object.assign({
     kind, x, y, r: 9, ang: Math.random() * TAU, hp: kind === 'civ' ? 40 : 100, wps: null, wi: 0, waitT: -1, path: null,
     state: 'patrol', sus: 0, seen: false, noticed: false, lastSeen: null, timer: 0, lost: 0, aim: 0, cool: 0, repath: 0,
     dead: false, speed: 36, seed: Math.random() * 10, spin: Math.random() < 0.5 ? 1 : -1,
     bodyAng: 0, found: false, hidden: false, flower: false, bark: '', barkT: 0, site: null, look: 'suit', loot: null,
-  }, o);
+  }, o, G.npcSpot({x,y}), o.wps ? {wps:o.wps.map(G.npcSpot)} : null);
 
   G.spawnWorld = function () {
     G.npcs = []; G.bodies = [];
@@ -34,9 +83,37 @@
   G.resetSites = () => { for (const n of G.npcs) if (!n.dead && n.kind !== 'civ') { n.state = 'patrol'; n.sus = 0; n.path = null; n.waitT = -1; n.noticed = false; } };
 
   const bark = (g, s) => { g.bark = s; g.barkT = 1.6; };
-  G.isHideSpot = (x, y) => {
+  // A patrol crosses the space between stops too. Check one tile on either
+  // side of each leg, including the return to the first waypoint.
+  function offPatrol(x, y) {
+    for (const n of G.npcs) {
+      if (n.dead || n.kind === 'civ' || !n.wps?.length) continue;
+      let a = n.wps[n.wps.length - 1];
+      for (const b of n.wps) {
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const t = Math.max(0, Math.min(1, ((x-a.x)*dx + (y-a.y)*dy) / (dx*dx + dy*dy || 1)));
+        if ((x-a.x-t*dx)**2 + (y-a.y-t*dy)**2 < TS*TS) return false;
+        a = b;
+      }
+    }
+    return true;
+  }
+  // Recheck as lamps go out. Share the result between nearby observers.
+  G.bodyRange = b => {
+    if (b.rangeAt !== G.time) {
+      b.rangeAt = G.time;
+      b.discovery = G.lightAt(b.x, b.y) < 0.06 && offPatrol(b.x, b.y) ? 65 : 170;
+    }
+    return b.discovery;
+  };
+  // Where a body will not be found: in a bush, in the places a site sets aside, or tucked in beside a dumpster. One that is laid
+  // down on purpose (`placed`) is also hidden in deep shadow hard against a wall; one that merely falls there is not, or
+  // nobody killed at night would ever be found.
+  G.isHideSpot = (x, y, placed) => {
     const tx = Math.floor(x / TS), ty = Math.floor(y / TS);
-    return G.tile(tx, ty) === T.BUSH || G.hideRects.some(([a, b, c, d]) => tx >= a && tx <= c && ty >= b && ty <= d);
+    if (G.tile(tx, ty) === T.BUSH || G.hideRects.some(([a, b, c, d]) => tx >= a && tx <= c && ty >= b && ty <= d)) return true;
+    if (G.dumpsters) for (const d of G.dumpsters.values()) if (Math.abs(x - d.x) < d.hw + 18 && Math.abs(y - d.y) < d.hd + 18 && G.los(x, y, d.x, d.y)) return true; // (city3d.js lists them as it builds them)
+    return !!placed && G.lightAt(x, y) < 0.06 && offPatrol(x, y) && [[14, 0], [-14, 0], [0, 14], [0, -14]].some(([ox, oy]) => G.solidAt(x + ox, y + oy) && G.tileAt(x + ox, y + oy) !== T.WATER);
   };
   // Police only care while you have heat; guards at public sites only care once something has happened.
   const hostile = g => (g.kind === 'cop' ? G.heat > 0 : !(g.site && g.site.public && !g.site.alerted && !(G.player.armed && !G.player.car))); // in public they leave you be, unless you have a weapon out
@@ -102,10 +179,11 @@
     const p = G.player;
     if (p.dead) return false;
     if (G.magic.veil > 0 && Math.hypot(p.x - g.x, p.y - g.y) > 26) return false; // veiled: unseen unless they walk into her
-    const dx = p.x - g.x, dy = p.y - g.y, d = Math.hypot(dx, dy), z = p.z || 0, hh = headH(p), los = () => G.los3(g.x, g.y, EYE, p.x, p.y, hh) && (p.car || !carHides(g.x, g.y, EYE, p.x, p.y, hh));
+    const peek = p.peek || 0, hh = headH(p) + 9 * G.HS * peek; // leaning up over cover to aim: the head shows, but only the head
+    const dx = p.x - g.x, dy = p.y - g.y, d = Math.hypot(dx, dy), z = p.z || 0, los = () => G.los3(g.x, g.y, EYE, p.x, p.y, hh) && (p.car || !carHides(g.x, g.y, EYE, p.x, p.y, hh));
     if (d < 22 && z < 30) return los();
     if (d > playerRange(g) || (z > 34 && g.state !== 'alert' && d > 115)) return false; // people seldom look up
-    if (Math.abs(angDiff(Math.atan2(dy, dx), g.ang)) > G.FOV) return false;
+    if (Math.abs(angDiff(Math.atan2(dy, dx), g.ang)) > G.FOV * (1 - 0.22 * peek)) return false; // and so little of her is easily missed out of the corner of an eye
     return los();
   }
   function seesPoint(g, x, y, range, fov = G.FOV) {
@@ -114,16 +192,16 @@
     if (Math.abs(angDiff(Math.atan2(dy, dx), g.ang)) > fov) return false;
     return G.los(g.x, g.y, x, y);
   }
-  const seesBody = (g, b) => seesPoint(g, b.x, b.y, 170) && G.los3(g.x, g.y, EYE, b.x, b.y, 3) && !carHides(g.x, g.y, EYE, b.x, b.y, 3); // a body lies low: behind a car or a stack of crates it is not seen
+  const seesBody = (g, b) => seesPoint(g, b.x, b.y, 170) && dist(g, b) <= G.bodyRange(b) && G.los3(g.x, g.y, EYE, b.x, b.y, 3) && !carHides(g.x, g.y, EYE, b.x, b.y, 3); // a body lies low: behind a car or a stack of crates it is not seen
   G.seesPoint = seesPoint; G.playerRange = playerRange;
 
   // ---------------------------------------------------------------- movement
-  function goTo(g, x, y) { g.path = G.findPath(g.x, g.y, x, y); }
+  function goTo(g, x, y, limit) { g.path = G.findPath(g.x, g.y, x, y, limit).map(G.npcSpot); }
   function follow(g, dt, speed) {
     if (!g.path || !g.path.length) return true;
     const n = g.path[0], dx = n.x - g.x, dy = n.y - g.y, d = Math.hypot(dx, dy), step = speed * dt * G.HS; // paces are written for the old, larger figures
     if (d <= step) { g.x = n.x; g.y = n.y; g.path.shift(); return g.path.length === 0; }
-    g.x += (dx / d) * step; g.y += (dy / d) * step;
+    G.npcStep(g, (dx/d)*step, (dy/d)*step);
     g.ang = turnTo(g.ang, Math.atan2(dy, dx), 7 * dt);
     return false;
   }
@@ -182,7 +260,7 @@
     }
     if (sees && host) {
       const closeness = 1 - Math.min(1, d / playerRange(g));
-      g.sus = Math.min(1, g.sus + (0.7 + 1.9 * closeness) * (p.sneak ? 0.8 : 1) * (g.state === 'patrol' ? 1 : 1.5) * (cop ? 3 : 1) * (p.armed && !p.car ? 2.2 : 1) * dt); // a weapon in the hand makes up their mind much faster
+      g.sus = Math.min(1, g.sus + (0.7 + 1.9 * closeness) * (p.sneak ? 0.8 : 1) * (g.state === 'patrol' ? 1 : 1.5) * (cop ? 3 : 1) * (p.armed && !p.car ? 2.2 : 1) * (1 - 0.4 * (p.peek || 0)) * dt); // a weapon in the hand makes up their mind much faster; a head over a car bonnet, more slowly
       g.lastSeen = { x: p.x, y: p.y };
     } else if (g.state !== 'alert') g.sus = Math.max(0, g.sus - 0.22 * dt);
 
@@ -269,13 +347,25 @@
     }
   };
 
-  // Something violent just happened at (x, y): who saw it?
-  G.crimeEvent = function (x, y, victim) {
+  // A sound too soft to carry: the one nearest guard within r who is not already after you comes over to look. Nobody else stirs.
+  G.lure = function (x, y, r) {
+    let best = null, bd = r;
+    for (const g of G.npcs) {
+      if (g.dead || g.kind !== 'guard' || g.stunT > 0 || g.state === 'alert' || g.state === 'flee' || g.state === 'leave') continue;
+      const d = Math.hypot(g.x - x, g.y - y);
+      if (d <= bd) { bd = d; best = g; }
+    }
+    if (best) { best.sus = Math.max(best.sus, 0.3); investigate(best, x, y); }
+    return best;
+  };
+
+  // Something violent just happened at (x, y): who saw it? `reach` is how far off it can be seen from, if not the usual distance.
+  G.crimeEvent = function (x, y, victim, reach) {
     const lit = G.lightAt(x, y) > 0.1;
     for (const n of G.npcs) {
       if (n.dead || n === victim) continue;
       const d = Math.hypot(n.x - x, n.y - y);
-      if (d > (lit ? 240 : 110) || !G.los(n.x, n.y, x, y)) continue;
+      if (d > (reach || (lit ? 240 : 110)) || !G.los(n.x, n.y, x, y)) continue;
       if (n.kind === 'civ') G.panic(n, x, y, true);
       else if (n.state !== 'alert' && n.state !== 'flee' && Math.abs(angDiff(Math.atan2(y - n.y, x - n.x), n.ang)) < G.FOV * 1.3) {
         if (n.kind === 'cop') G.report(2, 1, x, y);
@@ -297,18 +387,24 @@
     n.sus = 1; if (n.state !== 'alert' && n.state !== 'flee') toAlert(n);
   };
 
-  G.kill = function (n) {
+  // Someone goes down. o.ko: choked out, not killed. They lie there like the dead (out of the fight, to be dragged, hidden and
+  // found), which is why `dead` is set as well; but nobody has died, so nothing is counted, there is no blood, and a contract
+  // is not fulfilled by it. o.reach: how far off it could be seen from (a hand over the mouth is seen from less far than a shot).
+  G.kill = function (n, o = {}) {
     if (n.dead) return;
-    n.dead = true; n.state = 'dead'; n.path = null; n.seen = false; n.sus = 0; n.torch = false;
+    const ko = !!o.ko && n.kind !== 'target' && !n.mark; // (a contract's target, or a marked man, has to die)
+    n.dead = true; n.ko = ko; n.tagged = false; n.state = 'dead'; n.path = null; n.seen = false; n.sus = 0; n.torch = false;
     n.bodyAng = Math.random() * TAU; n.deadAt = G.time; n.hidden = G.isHideSpot(n.x, n.y);
     n.loot = { yen: Math.round((n.kind === 'civ' ? 300 : n.kind === 'target' ? 4000 : 900) * (0.5 + Math.random())), ammo: n.kind !== 'civ' };
-    G.bodies.push(n); G.sfx.takedown();
-    G.fx.push({ type: 'blood', x: n.x, y: n.y, t: 0, dur: 0.5 });
-    if (n.kind === 'target') { n.flower = true; G.contractDone(n.site); }
-    else if (n.kind === 'guard') G.stats.kills++;
-    else if (n.kind === 'cop') { G.stats.cops++; G.report(3, 1, n.x, n.y); }
-    else G.stats.civs++;
-    G.crimeEvent(n.x, n.y, n);
+    G.bodies.push(n); if (!o.soft) G.sfx.takedown();
+    if (!ko) {
+      G.fx.push({ type: 'blood', x: n.x, y: n.y, t: 0, dur: 0.5 });
+      if (n.kind === 'target') { n.flower = true; G.contractDone(n.site); }
+      else if (n.kind === 'guard') G.stats.kills++;
+      else if (n.kind === 'cop') { G.stats.cops++; G.report(3, 1, n.x, n.y); }
+      else G.stats.civs++;
+    }
+    G.crimeEvent(n.x, n.y, n, o.reach);
   };
 
   G.updateNpcs = function (dt) {

@@ -6,7 +6,7 @@
   if (!G.gl) return;
   const rgb = G.rgb, TAU = Math.PI * 2;
   const PAINT = [1, 1, 1], GLASS = rgb('#080d16'), TRIM = rgb('#111318'), TYRE = rgb('#0a0b0e'), HUB = rgb('#7f8896'), CHROME = rgb('#b8c4d4'), BLACK = rgb('#06070a'), PLATE = rgb('#e8df9a'), BED = rgb('#3f444d');
-  const AMBER = rgb('#ff9a1c'), WHITE = rgb('#dff6ff'), REDL = rgb('#ff1438'), HAZARD = rgb('#fcee0a'), CYANL = rgb('#5ef2ff'), CALIPER = rgb('#d82238');
+  const AMBER = rgb('#ff9a1c'), WHITE = rgb('#dff6ff'), REDL = rgb('#ff1438'), HAZARD = rgb('#fcee0a'), CYANL = rgb('#5ef2ff');
   let B, HB, TB; // the body, and the lamps at each end
   const paint = () => B.col(PAINT, -1), glass = () => B.col(GLASS, -2); // the shader knows -1 as paintwork and -2 as glass
   // A flat four-sided panel; the normal is worked out and made to point away from the middle of the car.
@@ -48,7 +48,7 @@
     if (k > 1) { const o = []; for (let i = 0; i < R.length - 1; i++) for (let t = 0; t < k; t++) o.push(R[i].map((q, j) => cr(R[Math.max(0, i - 1)][j], q, R[i + 1][j], R[Math.min(R.length - 1, i + 2)][j], t / k))); o.push(R[R.length - 1]); R = o; }
     return R;
   }
-  const KX = 3, KR = 3; // how much finer than the outlines as written: along the car, and round it
+  const KX = 2, KR = 2; // how much finer than the outlines as written: along the car, and round it
   // The outline of the body at one place along it: from the right sill up over the top and down to the left sill.
   // yb = underside, yt = top (bonnet, boot lid or waistline), w = half width.
   function section(x, yb, yt, w) {
@@ -75,7 +75,7 @@
       const x = r[0][0], cy = (r[0][1] + r[7 * KR][1]) / 2;
       if (lower) B.col(lower); else paint();
       for (let j = 0; j < r.length - 1; j++) B.tri(x, cy, 0, x, r[j][1], r[j][2], x, r[j + 1][1], r[j + 1][2], dir, 0, 0);
-      const yt = r[7 * KR][1], yb = r[0][1], w = r[KR][2], X = x + dir * 0.07, T = dir > 0 ? HB : TB;
+      const yt = r[7 * KR][1], yb = r[0][1], w = Math.abs(r[KR][2]), X = x + dir * 0.07, T = dir > 0 ? HB : TB;
       // Dark recessed cyber fascia housing across the nose/tail
       B.col(BLACK); B.quad(X - dir * 0.02, yt - 2.6, -w * 0.96, X - dir * 0.02, yt - 2.6, w * 0.96, X - dir * 0.02, yt - 0.55, w * 0.95, X - dir * 0.02, yt - 0.55, -w * 0.95, dir, 0, 0);
       if (dir < 0 && opts.rearBar) { // continuous recessed full-width Cyberpunk LED tail lightbar + lower brake slits
@@ -86,7 +86,7 @@
           B.col(AMBER, 0.35); B.quad(X + dir * 0.04, yt - 2.25, s * w * 0.86, X + dir * 0.04, yt - 2.25, s * w * 0.94, X + dir * 0.04, yt - 1.88, s * w * 0.94, X + dir * 0.04, yt - 1.88, s * w * 0.86, dir, 0, 0);
         }
       } else if (dir > 0 && opts.frontBar) { // sleek full-width / split cyber LED slit headlights
-        T.col(WHITE, -3);
+        T.col(opts.splitHead ? CYANL : WHITE, -3);
         if (opts.splitHead) {
           for (const s of [-1, 1]) {
             T.quad(X + dir * 0.02, yt - 1.5, s * w * 0.28, X + dir * 0.02, yt - 1.5, s * w * 0.95, X + dir * 0.02, yt - 0.85, s * w * 0.94, X + dir * 0.02, yt - 0.85, s * w * 0.28, dir, 0, 0);
@@ -104,7 +104,7 @@
         }
       }
       // Lower splitter / aero intake / diffuser
-      B.col(TRIM); B.quad(X, yb + 0.35, -w * 0.78, X, yb + 0.35, w * 0.78, X, yb + (dir > 0 ? 2.2 : 1.7), w * 0.78, X, yb + (dir > 0 ? 2.2 : 1.7), -w * 0.78, dir, 0, 0);
+      B.col(TRIM); B.quad(X, yb + 0.35, -w * 0.78, X, yb + 0.35, w * 0.78, X, (dir > 0 ? Math.min(yb+1.6,yt-2.35) : yb+1.7), w * 0.78, X, (dir > 0 ? Math.min(yb+1.6,yt-2.35) : yb+1.7), -w * 0.78, dir, 0, 0);
       if (dir < 0 && opts.diffuser) { // vertical diffuser fins along rear lower valance
         B.col(TRIM);
         for (const fz of [-0.55, -0.22, 0.22, 0.55]) B.box(x - 0.55, yb + 0.25, fz * w - 0.22, x + 0.3, yb + 1.8, fz * w + 0.22, 0);
@@ -118,7 +118,15 @@
           B.box(x + 0.9, yt - 2.0, -w * 0.45, x + 1.85, yt - 1.2, w * 0.45, 0.08);
         }
       }
-      B.col(PLATE); const py = dir > 0 ? yb + 2.3 : yt - 3.9; B.quad(X + dir * 0.05, py, -2.5, X + dir * 0.05, py, 2.5, X + dir * 0.05, py + 1.4, 2.5, X + dir * 0.05, py + 1.4, -2.5, dir, 0, 0); // glowing-style number plate
+      if (dir>0) {
+        B.col(TRIM).box(x-2,2.72,-w,x+.14,3.23,w,0);
+        B.col(BLACK).box(x-1.4,3.23,-w*.84,x+.1,yb+.32,w*.84,0);
+        for(const s of [-1,1]) {
+          B.col(AMBER,.6).box(x+.12,3.6,s*w*.64,x+.18,3.91,s*w*.89,0);
+          for(let j=0;j<4;j++) B.col(BED).box(x+.11,3.45,s*(3+j*.55),x+.17,yb+.25,s*(3.16+j*.55),0);
+        }
+      }
+      B.col(PLATE); const py = dir > 0 ? 3.24 : yt - 4.16; B.quad(X + dir * 0.13, py, -2.5, X + dir * 0.13, py, 2.5, X + dir * 0.13, py + 1.4, 2.5, X + dir * 0.13, py + 1.4, -2.5, dir, 0, 0); // glowing-style number plate
     }
     B.col(BLACK); B.box(st[0][0] + 3, 2, -hw + 1.4, st[st.length - 1][0] - 3, st[2][1] + 0.5, hw - 1.4); // what is underneath
   }
@@ -140,7 +148,7 @@
       panel([xrb, yb - 0.1, s * (wb + k)], [xfb, yb - 0.1, s * (wb + k)], [xfb, yb + 0.3, s * (wb + k)], [xrb, yb + 0.3, s * (wb + k)]);                       // the strip along the bottom of the glass
     }
     B.col(TRIM); panel([xfb - 0.2, yb + 0.05, -wb * 0.92], [xfb - 0.2, yb + 0.05, wb * 0.92], [xfb - 1.1, yb + 0.4, wb * 0.92], [xfb - 1.1, yb + 0.4, -wb * 0.92]); // the dark band at the foot of the windscreen
-    return { xb: xfb - 0.25, yb: yb + 0.1, xt: xft, yt: yt - 0.5, w: wb * 0.92, c: [xrb, xrt, xft, xfb, yb, yt, wb, mids.length ? 2 : 1] }; // c: the glasshouse as given, and how many rows of seats
+    return { xb: xfb - 0.25, yb: yb + 0.1, xt: xft, yt: yt - 0.5, w: wb * 0.92, pillarWidth: wr, c: [xrb, xrt, xft, xfb, yb, yt, wb, mids.length ? 2 : 1] }; // c: the glasshouse as given, and how many rows of seats
   }
   // Doors, mirrors and the arches the wheels sit in.
   function trimmings(hw, ySill, yBelt, xMirror, doors, wheels, r) {
@@ -155,7 +163,7 @@
       for (const x of wheels) for (let i = 0; i < 22; i++) { const a = (i / 22) * Math.PI, b = ((i + 1) / 22) * Math.PI, R = r + 1.25; B.tri(x, r, z, x + Math.cos(a) * R, r + Math.sin(a) * R, z, x + Math.cos(b) * R, r + Math.sin(b) * R, z, 0, 0, s); }
     }
   }
-  // One wheel, lying on the z axis with its outer face towards +z: deep-dish cyber turbofan rim, 6 angular blades, hub and caliper.
+  // One wheel, lying on the z axis with its outer face towards +z: deep-dish cyber turbofan rim, 10 angular blades, hub and caliper.
   function wheelMesh(r, w) {
     const W = new G.Batch(1024), z0 = -w / 2, z1 = w / 2, sh = Math.min(0.55, w * 0.2), ring = (ra, rb, za, zb, col, seg = 28) => {
       W.col(col);
@@ -169,11 +177,13 @@
     ring(r - sh, r * 0.70, z1, z1, TYRE); ring(r - sh, r * 0.3, z0, z0, BLACK);
     ring(r * 0.70, r * 0.63, z1, z1 - 0.68, CHROME); ring(r * 0.63, 0, z1 - 0.68, z1 - 0.68, BLACK); // deep-dish metallic lip
     ring(r * 0.44, r * 0.36, z1 - 0.55, z1 - 0.55, TRIM, 18); // inner rotor ring
-    W.col(CALIPER); W.obox(-r * 0.42, 0, z1 - 0.48, r * 0.08, 0, 0, 0, r * 0.16, 0, 0, 0, 0.12, 0); // crimson brake caliper
-    W.col(HUB);
-    for (let i = 0; i < 6; i++) { // 6 swept angular turbofan spokes
-      const a = (i / 6) * TAU, c = Math.cos(a), s = Math.sin(a), l = r * 0.34;
-      W.obox(c * l, s * l, z1 - 0.34, c * l, s * l, 0, -s * r * 0.095, c * r * 0.095, 0, 0, 0, 0.14);
+    // Swept vanes fold over the rotor. The caliper stays on the steering knuckle.
+    for(let i=0;i<10;i++){
+      const a=i*TAU/10;
+      const spoke=(da,k,d)=>[Math.cos(a+da)*r*k,Math.sin(a+da)*r*k,z1-d];
+      const p=spoke(0,.19,.12),q=spoke(.27,.63,.24),u=spoke(.58,.63,.24),v=spoke(.4,.19,.12);
+      W.col(i%2?HUB:BED).quad(...p,...q,...u,...v,0,0,1);
+      W.col(TRIM).quad(...q,...u,...spoke(.58,.63,.37),...spoke(.27,.63,.37),0,0,1);
     }
     ring(r * 0.24, 0, z1 - 0.10, z1 - 0.10, TRIM, 14);
     ring(r * 0.14, 0, z1 - 0.05, z1 - 0.05, CHROME, 12);
@@ -182,13 +192,24 @@
   const BUILD = {
     sedan(L, hw, police) { // Villefort / Archer / NCPD angular 80s cyber wedge sedan
       const x0 = -L / 2, x1 = L / 2, yb = 3.2, r = 4;
-      shell([[x0, 5.2, 12.6, 0.84], [x0 + 0.9, 3.8, 13.8, 0.94], [x0 + 3.2, yb, 14.3, 1.0], [x0 + 7, yb, 14.3, 1.01], [-0.24 * L, yb, 14.2, 1.01], [0.18 * L, yb, 13.7, 1.0], [x1 - 7, yb, 12.7, 1.0], [x1 - 2.8, yb + 0.1, 11.4, 0.97], [x1 - 0.9, 3.9, 10.1, 0.92], [x1, 5.1, 9.2, 0.84]], hw, police ? BLACK : null, { frontBar: true, rearBar: true, splitHead: true, diffuser: true, ram: police });
+      shell([[x0, 5.2, 12.6, 0.84], [x0 + 0.9, 3.8, 13.8, 0.94], [x0 + 3.2, yb, 14.3, 1.0], [x0 + 7, yb, 14.3, 1.01], [-0.24 * L, yb, 14.2, 1.01], [0.18 * L, yb, 13.7, 1.0], [x1 - 7, yb, 12.7, 1.0], [x1 - 2.8, yb + 0.1, 11.4, 0.97], [x1 - 0.9, 3.9, 10.1, 0.92], [x1, 5.1, 9.2, 0.84]], hw, police ? BLACK : null, { frontBar: true, rearBar: true, splitHead: false, diffuser: true, ram: police });
       const ws = cabin(-0.33 * L, -0.18 * L, 0.05 * L, 0.20 * L, 13.9, 20.1, hw - 0.85, hw - 3.0, [-0.05 * L]);
       // Side lower aero skirt strakes & hood power-bulge vents
       B.col(TRIM);
       for (const s of [-1, 1]) B.box(-0.26 * L, yb + 0.2, s * (hw + 0.06) - 0.16, 0.26 * L, yb + 1.2, s * (hw + 0.06) + 0.16, 0.05);
       B.box(0.24 * L, 12.7, -hw * 0.45, 0.36 * L, 13.3, hw * 0.45, 0.08);
-      if (police) { // subtle white/cyan tactical trim stripes on flanks
+      if (police) {
+        B.col(BLACK);
+        for(const side of [-1,1]) {
+          const z=side*(hw+.18);
+          B.quad(-.19*L,6,z,.19*L,6,z,.16*L,11.98,z,-.14*L,11.98,z,0,0,side);
+          for(let j=0;j<3;j++) {
+            const x=-8+j*1.35;
+            B.col(PAINT).quad(x,7,z+side*.03,x+.7,7,z+side*.03,x+2,10,z+side*.03,x+1.3,10,z+side*.03,0,0,side);
+          }
+          B.col(BLACK);
+        }
+        // subtle white/cyan tactical trim stripes on flanks
         B.col(CYANL, 0.4);
         for (const s of [-1, 1]) B.box(-0.24 * L, 12.2, s * (hw + 0.12) - 0.06, 0.22 * L, 12.65, s * (hw + 0.12) + 0.06, 0);
       }
@@ -213,19 +234,39 @@
         B.col(TRIM); B.box(-0.28 * L, yb + 0.1, s * (hw + 0.12) - 0.22, 0.26 * L, yb + 1.1, s * (hw + 0.12) + 0.22, 0.05);
         B.col(BLACK); B.quad(-0.22 * L, 6.4, s * (hw + 0.16), -0.06 * L, 6.4, s * (hw + 0.16), -0.09 * L, 10.6, s * (hw + 0.16), -0.22 * L, 10.6, s * (hw + 0.16), 0, 0, s);
       }
+      // Faceted overfenders meet the deck above the wider rear tyres.
+      for(const side of [-1,1]){
+        const z=side*(hw+.83);
+        paint();
+        panel([x0+3,11,side*hw],[x0+7,13.46,side*(hw-.7)],[-8,12.8,side*(hw-.7)],[-10,10,z]);
+        panel([x0+3,11,side*hw],[-10,10,z],[-11,8.7,z],[x0+4,8.7,z]);
+        const e=side*hw*.48;
+        B.col(BED).box(x0-.55,3.35,e-1.6,x0+2.8,5.5,e+1.6,0);
+        B.col(BLACK).box(x0-.64,3.61,e-1.33,x0-.54,5.26,e+1.33,0);
+        for(let j=-1;j<=1;j++) B.col(TRIM).box(x0-.74,3.48,e+j*.8,x0-.61,5.4,e+j*.8+.12,0);
+      }
       // Aggressive angular cyber spoiler with endplates
-      B.col(TRIM); B.box(x0 + 0.2, 14.3, -hw + 0.8, x0 + 3.0, 14.8, hw - 0.8, 0.06);
+      B.col(TRIM); B.obox(x0+1.6,14.65,0,1.48,-.22,0,.04,.22,0,0,0,hw-.62,0);
       for (const s of [-1, 1]) {
         B.box(x0 + 0.9, 13.1, s * (hw - 3.6) - 0.45, x0 + 2.2, 14.3, s * (hw - 3.6) + 0.45, 0.04);
-        B.box(x0 + 0.0, 13.7, s * (hw - 0.7) - 0.25, x0 + 3.1, 15.2, s * (hw - 0.7) + 0.25, 0.04);
+        B.obox(x0+1.55,14.6,s*(hw-.72),1.62,-.38,0,.22,.87,0,0,0,.16,0);
       }
       trimmings(hw, yb, 12.2, 0.11 * L, [-0.18 * L, 0.12 * L], [0.31 * L, -0.31 * L], r);
-      return { roof: 17.3, cab: -0.09 * L, nose: 7.0, r, ww: 3.4, axles: [0.31 * L, -0.31 * L], ws, pipe: [x0 + 0.3, 4.1, hw * 0.48], twin: true };
+      return { roof: 17.3, cab: -0.09 * L, nose: 7.0, r, ww: 3.4, rearOffset:.74, axles: [0.31 * L, -0.31 * L], ws, pipe: [x0 + 0.3, 4.1, hw * 0.48], twin: true };
     },
     kei(L, hw) { // Makigai MaiMai inspired compact asymmetrical urban cyber micro-pod
       const x0 = -L / 2, x1 = L / 2, yb = 3.3, r = 3.5;
       shell([[x0, 5.2, 13.4, 0.88], [x0 + 0.8, 3.8, 14.1, 0.97], [x0 + 2.4, yb, 14.2, 1.0], [0, yb, 14.1, 1.0], [0.3 * L, yb, 13.5, 1.0], [x1 - 3.4, yb, 12.0, 0.98], [x1 - 0.9, 3.8, 10.4, 0.93], [x1, 5.1, 9.4, 0.84]], hw, TRIM, { frontBar: true, rearBar: true });
       const ws = cabin(x0 + 0.6, x0 + 2.2, 0.19 * L, 0.36 * L, 13.7, 24.4, hw - 0.65, hw - 1.9, [-0.14 * L]);
+      for(const side of [-1,1]) for(const axle of [-.31*L,.31*L]){
+        const z=side*(hw+.23);
+        for(let j=0;j<6;j++){
+          const pt=(i,radius)=>[axle+Math.cos(i*Math.PI/6)*radius,r+Math.sin(i*Math.PI/6)*radius,z];
+          B.col(BED).quad(...pt(j,r+.12),...pt(j+1,r+.12),...pt(j+1,r+1.3),...pt(j,r+1.3),0,0,side);
+        }
+      }
+      B.col(TRIM).box(x1-5,12,-hw*.63,x1-3.7,13.8,-hw*.18,0);
+      for(let j=0;j<3;j++) B.col(HAZARD,.28).box(x1-4.8+j*.38,13.8,-hw*.6,x1-4.6+j*.38,13.91,-hw*.22,0);
       // Compact cyber roof rack rails + asymmetrical hazard badge strip on front flank
       B.col(TRIM);
       for (const s of [-1, 1]) B.box(x0 + 3.2, 24.4, s * (hw - 2.3) - 0.35, 0.14 * L, 25.0, s * (hw - 2.3) + 0.35, 0.04);
@@ -240,7 +281,7 @@
       B.col(HAZARD); for (const s of [-1, 1]) B.box(x0 - 0.1, 9.8, s * (hw - 1.6) - 1.2, x0 + 0.2, 11.4, s * (hw - 1.6) + 1.2, 0); // hazard corner bumpers
       B.col(TRIM); B.box(x0 + 2, 3.6, -hw + 2, cx, 6.4, hw - 2);
       TB.col(REDL, -3); TB.quad(x0 - 0.06, 7.2, -hw + 0.8, x0 - 0.06, 7.2, hw - 0.8, x0 - 0.06, 8.4, hw - 0.8, x0 - 0.06, 8.4, -hw + 0.8, -1, 0, 0); // full-width rear bar
-      B.col(PLATE); B.quad(x0 - 0.07, 6.8, -2.4, x0 - 0.07, 6.8, 2.4, x0 - 0.07, 8.2, 2.4, x0 - 0.07, 8.2, -2.4, -1, 0, 0);
+      B.col(PLATE); B.quad(x0 - 0.07, 10.7, -2.4, x0 - 0.07, 10.7, 2.4, x0 - 0.07, 12.1, 2.4, x0 - 0.07, 12.1, -2.4, -1, 0, 0);
       // heavy angular forward cab
       const rings = refine([[cx, 3.6, 14.6, 1], [0.3 * L, 3.6, 14.6, 1], [x1 - 1.6, 3.6, 14.1, 0.99], [x1 - 0.5, 4.4, 12.4, 0.95], [x1, 5.4, 10.6, 0.9]].map(([x, yb, yt, k]) => section(x, yb, yt, hw * k)), KX, KR);
       loft(rings, (i, j) => { const s = SIDE(Math.floor(j / KR)); if (s === 0) { B.col(TRIM); return B; } if (s === 3 && Math.floor(i / KX) === 3) { HB.col(WHITE, -3); return HB; } paint(); return B; });
@@ -250,6 +291,15 @@
       B.col(TRIM); B.box(x1 - 0.2, 5.4, -wf * 0.85, x1 + 1.2, 6.8, wf * 0.85, 0.08); // heavy front skid bar
       B.col(PLATE); B.quad(xf + 0.05, 7.2, -2.4, xf + 0.05, 7.2, 2.4, xf + 0.05, 8.6, 2.4, xf + 0.05, 8.6, -2.4, 1, 0, 0);
       const ws = cabin(cx + 0.2, cx + 1.2, 0.39 * L, x1 - 1.3, 14.5, 26.8, hw - 0.6, hw - 1.7, []);
+      B.col(TRIM).box(x0-.55,4,-hw,x0+1.25,6.3,hw,.14);
+      for(const s of [-1,1]) {
+        B.col(TRIM).box(x0,14.4,s*hw-.34,cx,15,s*hw+.34,0);
+        for(let j=0;j<8;j++){
+          const x=x0+1.55+j*3.6;
+          B.col(TRIM).box(x,9.5,s*hw-.28,x+.58,14.5,s*hw+.28,0);
+        }
+        B.col(BED).tube(x1-1.2,14.5,s*(hw-.6),.39*L,26,s*(hw-1.6),.62,.53,5);
+      }
       // roof amber clearance LEDs
       B.col(AMBER, 1.4); for (const z of [-hw * 0.55, 0, hw * 0.55]) B.box(0.36 * L, 26.8, z - 0.55, 0.40 * L, 27.3, z + 0.55, 0);
       trimmings(hw, 3.6, 14.5, x1 - 4, [cx + 1.6, 0.36 * L], [0.33 * L, -0.3 * L], r);

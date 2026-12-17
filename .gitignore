@@ -2,3 +2,9 @@ __pycache__/
 *.pyc
 .claude/settings.local.json
 .DS_Store
+
+# Never publish: local settings, secrets, installed packages, logs
+.env
+.env.*
+node_modules/
+*.log

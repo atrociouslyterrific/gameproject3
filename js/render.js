@@ -61,7 +61,7 @@
       let ex, ey, ez;
       if (c) { const cb = cabOf(G.carModel(c.type, c.t))[0], st = cam.seat, a = st ? cb[0] + 0.4 : cb[6] + 3, d = st ? cb[2] * 0.52 : 0, cs = Math.cos(c.ang), sn = Math.sin(c.ang); ex = c.x + cs * a - sn * d; ey = st ? cb[5] + 0.4 : cb[1] + 3.4; ez = c.y + sn * a + cs * d; eyeS = null; }
       else {
-        const o = eyeOff || [0, (p.sneak ? 16 : 25.2) * HS, 0], k = eyeS ? Math.min(1, dt * 16) : 1;
+        const at = eyeOff || [0, (p.sneak ? 16 : 25.2) * HS, 0], o = [at[0], at[1] + 9 * HS * (p.peek || 0), at[2]], k = eyeS ? Math.min(1, dt * 16) : 1; // (p.peek: crouched behind cover and aiming, she comes up far enough to look over it)
         if (!eyeS) eyeS = [0, 0, 0];
         for (let i = 0; i < 3; i++) eyeS[i] += (o[i] - eyeS[i]) * k;
         ex = p.x + eyeS[0] + cy * 1.6 * HS; ey = (p.z || 0) + eyeS[1] + 2.3 * HS; ez = p.y + eyeS[2] + sy * 1.6 * HS;
@@ -117,7 +117,7 @@
     if (n._look) return n._look;
     const base = n.kind === 'civ' ? { suit: n.look.shirt, legs: ['#181a24', '#222634', '#131826', '#2c2826'][Math.floor(n.seed * 7) % 4], hair: n.look.hair, shoe: '#0e0e14', fem: n.seed % 2 < 0.9 } : LOOKS[n.look] || LOOKS.suit;
     const L = { suit: rgb(base.suit), legs: rgb(base.legs), hair: rgb(base.hair), shoe: rgb(base.shoe), fem: !!base.fem, skin: SKINS[Math.floor((n.seed || 0) * 13) % 4] };
-    if (n.kind === 'civ' && (n.seed * 3) % 1 < 0.58) L.neon = NEONS[Math.floor(n.seed * 5) % 5]; // Kitsch / street cyber-glow
+    if (n.kind === 'civ' && n.look.tier === 'kitsch') L.neon = NEONS[Math.floor(n.seed * 5) % 5]; // Kitsch / street cyber-glow
     return (n._look = L);
   }
   const PLOOK = { suit: rgb('#14151e'), legs: rgb('#0f1018'), hair: rgb('#0a0b10'), shoe: rgb('#0a0a0e'), skin: SKINS[3], fem: true };
@@ -163,6 +163,11 @@
       if (L.neon) { trim = [L.neon[0], L.neon[1], L.neon[2], 1.45]; if (r(27) < 0.35) stripe = 1; }
       const q = r(53); pat = q < 0.34 ? 0 : q < 0.46 ? 1 : q < 0.58 ? 2 : q < 0.72 ? 4 : q < 0.86 ? 5 : 6;
       if (r(57) < 0.55) { cloth = 1; legs = DENIM[Math.floor(r(59) * 4)]; }
+      if (e.look?.tier==='neokitsch') {
+        trim=r(31)<.5 ? [1,.69,.13,.48] : [.71,.86,1,.35];
+        legs=L.legs; cloth=2; pat=0; stripe=1; cuff=F.wrist;
+      } else if (L.neon) { pat=0; wet=1; cloth=2; }
+      else { pat=4; wet=.24; }
       const c = r(67); carry = c < 0.16 ? 'case' : c < 0.32 ? 'pack' : c < 0.44 ? 'tote' : c < 0.52 ? 'bag' : null;
       const h = r(71); habit = umb ? null : h < 0.3 ? 'phone' : h < 0.38 ? 'smoke' : null;
     }
@@ -172,6 +177,7 @@
     }
     const tn = r(47), tone = kind === 'player' ? [1, 1, 1] : [1.03 - 0.2 * tn, 1.02 - 0.25 * tn, 1.02 - 0.3 * tn];
     [L.suit, legs, L.shoe].forEach((c, i) => pal.set(c, i * 4));
+    pal[3] = kind!=='player' && r(107)<.4 ? 1 : 0; // facial implant flag
     pal.set(trim, 12); pal.set(shirt, 16); pal.set(L.hair, 20);
     const look = new Float32Array([pat, cloth, wet, !L.fem && r(73) < 0.35 ? 1 : 0, tone[0], tone[1], tone[2], ink, 0, 0, 0, 0]);
     return (e._fit = { fig, pal, fit2: new Float32Array([cuff, hem, stripe, style]), look, build, skin, hair, acc, umb, carry, habit, bag: BAGS[Math.floor(r(79) * 5)], nosy: r(83) < 0.6, st: PE.store() });
@@ -207,14 +213,19 @@
     const p = gp((a0 + a1) / 2, (b0 + b1) / 2, c), la = (a1 - a0) / 2, lb = (b1 - b0) / 2, l = Math.hypot(la, lb) || 1, pa = (-lb / l) * ht, pb = (la / l) * ht;
     O.obox(p[0], p[1], p[2], gg[0] * la + gu[0] * lb, gg[1] * la + gu[1] * lb, gg[2] * la + gu[2] * lb, gg[0] * pa + gu[0] * pb, gg[1] * pa + gu[1] * pb, gg[2] * pa + gu[2] * pb, gr[0] * hw, gr[1] * hw, gr[2] * hw);
   }
-  const BLUED = [0.065, 0.072, 0.088], BLACKED = [0.034, 0.038, 0.046], BRIGHT = [0.22, 0.24, 0.28], ONE3 = [1, 1, 1], GUNM = {};
-  const CYBER_Y = [0.96, 0.84, 0.06], CYBER_R = [0.92, 0.12, 0.24], CYBER_C = [0.04, 0.92, 1.0], CYBER_O = [1.0, 0.44, 0.08];
-  const metal = c => O.col(c === STEEL ? BLUED : c === GUNBLK ? BLACKED : c === STEEL2 ? BRIGHT : c), HOLE = [0.012, 0.012, 0.015], WOODD = [WOODG[0] * 0.55, WOODG[1] * 0.55, WOODG[2] * 0.55];
+  const BLUED = rgb('#39495d'), BLACKED = rgb('#151b25'), BRIGHT = rgb('#768699'), ONE3 = [1, 1, 1], GUNM = {};
+  const CYBER_Y = rgb('#fcee0a'), CYBER_R = rgb('#e02238'), CYBER_C = [0.04, 0.92, 1.0], CYBER_O = [1.0, 0.44, 0.08];
+  const metal = c => O.col(c === STEEL ? BLUED : c === GUNBLK ? BLACKED : c === STEEL2 ? BRIGHT : c, c === GUNBLK ? -5 : c === STEEL || c === STEEL2 ? -4 : 0), HOLE = [0.012, 0.012, 0.015], WOODD = [WOODG[0] * 0.55, WOODG[1] * 0.55, WOODG[2] * 0.55];
   // The guns. `fine` is the one in Tsubaki's own hands: Cyberpunk Power/Tech firearms with glowing rails, reflex optics,
   // and a live emissive digital ammo bar on the back plate facing the shooter.
+  // Local coordinates of each aperture and muzzle, measured from the grip.
+  // Rear face of each receiver and the height above the stock for its magazine display.
+  const ammoPanel = { pistol: [-0.38, 0.81], smg: [-1.13, 0.98], shotgun: [-0.88, 0.84], rifle: [-0.88, 0.93] };
+  const sights={pistol:[.45,1.26],smg:[.9,1.32],shotgun:[1.3,1.21],rifle:[2.1,1.64]};
+  const muzzles={pistol:[3.78,6.68,.8],smg:[5.95,8.9,.55],shotgun:[11.54,11.54,.74],rifle:[13.2,16.5,.66]};
   function gun(id, sil, fine) {
     if (!fine) { gunPlain(id, sil); return; }
-    const key = id + (sil ? '+' : '');
+    const key = id + (sil ? '+' : '') + (cam.fpOn ? 'fp' : '');
     let m = GUNM[key];
     if (!m) {
       const sv = [gH, gg, gu, gr, gS], n0 = O.n;
@@ -224,29 +235,32 @@
       O.n = n0; [gH, gg, gu, gr, gS] = sv;
     }
     carDraws.push({ mesh: m, model: new Float32Array([gg[0], gg[1], gg[2], 0, gu[0], gu[1], gu[2], 0, gr[0], gr[1], gr[2], 0, gH[0], gH[1], gH[2], 1]), paint: ONE3 });
-    // Live emissive digital ammo bar on the back plate + floating holographic reticle dot when aiming
-    const pl = G.player, w = G.WEAPONS[id], frac = w && w.mag ? clamp((pl.mag[id] || 0) / w.mag, 0, 1) : 1;
-    const acol = frac <= 0.25 ? CYBER_R : frac <= 0.5 ? CYBER_Y : CYBER_C;
-    const bx = id === 'pistol' ? -0.32 : id === 'smg' ? -1.07 : id === 'shotgun' ? -0.82 : -0.82;
-    const by = id === 'pistol' ? 0.84 : id === 'smg' ? 0.72 : id === 'shotgun' ? 0.72 : 0.82;
-    for (let i = 0; i < 4; i++) {
-      const on = frac > i * 0.25;
-      O.col(on ? acol : [0.06, 0.08, 0.1], on ? 2.4 : 0.05);
-      part(bx, by, 0.02, 0.055, 0.032, -0.11 + i * 0.073);
+    const frac = clamp(G.player.mag[id] / G.WEAPONS[id].mag, 0, 1);
+    const color = frac <= 0.25 ? CYBER_R : frac <= 0.5 ? CYBER_O : CYBER_C;
+    const [x, y] = ammoPanel[id];
+    for (let i = 0; i < 5; i++) {
+      const on = frac > i / 5, z = (i - 2) * 0.081;
+      O.col(on || !frac ? color : BLUED, on ? 1.7 : !frac ? 0.32 : 0.04);
+      O.quad(...gp(x, y+0.047, z-0.031), ...gp(x, y+0.047, z+0.031),
+             ...gp(x, y-0.047, z+0.031), ...gp(x, y-0.047, z-0.031), -gg[0]/gS, -gg[1]/gS, -gg[2]/gS);
     }
-    if (id !== 'rifle') { // crisp glowing holographic reflex dot floating inside the optic frame
-      const ox = id === 'pistol' ? 0.45 : id === 'smg' ? 0.9 : 1.3;
-      const oy = id === 'pistol' ? 1.24 : id === 'smg' ? 1.28 : 1.15;
-      O.col(G.aiming ? CYBER_C : CYBER_R, G.aiming ? 3.5 : 1.8);
-      part(ox, oy, 0.014, 0.022, 0.022, 0);
+    if(sights[id]){
+      const [a,h]=sights[id];
+      O.col(G.aiming?CYBER_C:CYBER_R,G.aiming?2.2:1.1);
+      orb(gp(a,h),.016*gS,6,3);
+      for(let i=0;i<16;i++){
+        if(i%4===0) continue;
+        const pt=j=>gp(a,h+.078*Math.sin(TAU*j/16),.078*Math.cos(TAU*j/16));
+        tube(pt(i),pt(i+1),.006*gS,.006*gS,3);
+      }
     }
   }
   function gunFine(id, sil) {
     rodSeg = 16;
     if (id === 'pistol') { // Arasaka / Malorian inspired cyber tech-pistol
-      metal(STEEL); part(1.65, 0.78, 1.95, 0.27, 0.23); part(1.65, 1.04, 1.85, 0.045, 0.16);                                // angular slide
+      metal(STEEL); part(1.65, 0.78, 1.95, 0.27, 0.23); metal(STEEL2); part(1.65, 1.04, 1.85, 0.045, 0.16);                                // angular slide
       metal(GUNBLK); for (let i = 0; i < 5; i++) part(-0.12 + i * 0.13, 0.78, 0.028, 0.22, 0.245);                          // rear slide serrations
-      O.col(CYBER_C, 2.2); for (const sd of [-1, 1]) part(2.15, 0.82, 1.05, 0.028, 0.015, sd * 0.242);                      // glowing cyan tech charge rails
+      O.col(CYBER_C, 2.2); for (const sd of [-1, 1]) part(2.15, 0.69, 0.68, 0.014, 0.015, sd * 0.242);                      // glowing cyan tech charge rails
       O.col(CYBER_R); for (const sd of [-1, 1]) part(0.55, 0.78, 0.24, 0.09, 0.014, sd * 0.242);                            // crimson manufacturer badge strip
       O.col(HOLE); part(1.95, 0.9, 0.42, 0.13, 0.1, 0.145);                                                                 // ejection port
       metal(STEEL2); rod(3.45, 0.8, 3.76, 0.8, 0.15); O.col(HOLE); rod(3.74, 0.8, 3.78, 0.8, 0.08);
@@ -255,7 +269,7 @@
       O.col([0.075, 0.08, 0.095]); bar(0.02, 0.02, -0.36, -1.22, 0.235, 0.29);                                              // textured polymer grip scales
       metal(GUNBLK); part(-0.44, -1.52, 0.46, 0.06, 0.2); part(-0.36, 0.42, 0.22, 0.07, 0.15);
       part(0.85, -0.44, 0.52, 0.05, 0.07); bar(1.36, -0.44, 1.48, 0.22, 0.07, 0.05);
-      metal(STEEL2); bar(0.78, 0.18, 0.7, -0.2, 0.045, 0.05); part(-0.44, 0.86, 0.09, 0.13, 0.06);
+      metal(STEEL2); bar(0.78, 0.18, 0.7, -0.2, 0.045, 0.05); part(-0.33, 0.99, 0.045, 0.065, 0.06);
       // Micro holographic reflex sight housing over the rear slide + iron backup sights
       metal(GUNBLK); part(0.45, 1.11, 0.38, 0.04, 0.18); part(0.45, 1.26, 0.08, 0.16, 0.03, 0.16); part(0.45, 1.26, 0.08, 0.16, 0.03, -0.16); part(0.45, 1.4, 0.08, 0.03, 0.18);
       metal(GUNBLK); part(3.2, 1.12, 0.09, 0.06, 0.04);
@@ -267,73 +281,156 @@
         O.col(HOLE); rod(6.62, 0.8, 6.68, 0.8, 0.11);
       }
     } else if (id === 'smg') { // Kang Tao / Militech smart-tech SMG
-      metal(GUNBLK); part(1.6, 0.55, 2.65, 0.42, 0.30); part(1.6, 1.0, 2.35, 0.05, 0.14);
+      metal(STEEL); part(1.6, 0.55, 2.65, 0.42, 0.30); metal(GUNBLK); part(1.6, 1.0, 2.35, 0.05, 0.14);
       for (let i = 0; i < 9; i++) part(-0.5 + i * 0.5, 1.075, 0.12, 0.035, 0.13);
-      O.col(CYBER_Y); for (const sd of [-1, 1]) part(0.7, 0.62, 0.9, 0.14, 0.02, sd * 0.31);                                // Cyberpunk hazard yellow side shroud plate
-      O.col(CYBER_C, 2.4); for (const sd of [-1, 1]) part(2.7, 0.62, 1.15, 0.032, 0.018, sd * 0.31);                        // glowing cyan rails
+      O.col(CYBER_Y); for (const sd of [-1, 1]) part(0.7, 0.62, 0.55, 0.08, 0.02, sd * 0.31);                                // Cyberpunk hazard yellow side shroud plate
+      O.col(CYBER_C, 2.4); for (const sd of [-1, 1]) part(2.9, 0.41, 0.83, 0.016, 0.018, sd * 0.31);                        // glowing cyan rails
       O.col(HOLE); part(2.2, 0.7, 0.5, 0.14, 0.1, 0.2);
       metal(STEEL); part(2.9, 0.72, 0.16, 0.07, 0.12, 0.36);
       metal(GUNBLK); part(4.85, 0.55, 0.75, 0.32, 0.26); metal(STEEL2); rod(5.5, 0.55, 5.95, 0.55, 0.14);
       metal(GUNBLK); bar(0.1, 0.2, -0.38, -1.35, 0.2, 0.36);
       bar(1.95, 0.2, 2.1, -2.2, 0.17, 0.3); part(2.1, -2.26, 0.34, 0.05, 0.19);
-      O.col(CYBER_C, 1.8); part(2.05, -0.8, 0.18, 0.65, 0.018, 0.185);                                                       // mag charge indicator
+      metal(STEEL); bar(1.88,-0.08,2.0,-1.98,0.18,0.075);                                                       // mag charge indicator
       metal(GUNBLK); part(0.9, -0.42, 0.5, 0.05, 0.07); bar(1.4, -0.42, 1.5, 0.15, 0.07, 0.05); metal(STEEL2); bar(0.82, 0.14, 0.75, -0.2, 0.045, 0.05);
-      metal(STEEL); rod(-1, 0.8, -3.7, 0.62, 0.09); rod(-1, 0.3, -3.7, 0.0, 0.09); metal(GUNBLK); part(-3.8, 0.3, 0.12, 0.62, 0.24);
+      if (cam.fpOn) { // Retracted stock, below the rear display.
+        metal(GUNBLK); part(-1.12,0.48,0.16,0.29,0.24);
+        metal(STEEL); for (const side of [-1,1]) part(-0.46,0.4,0.82,0.05,0.055,side*0.3);
+      } else {
+        metal(STEEL); rod(-1, 0.8, -3.7, 0.62, 0.09); rod(-1, 0.3, -3.7, 0.0, 0.09); metal(GUNBLK); part(-3.8, 0.3, 0.12, 0.62, 0.24);
+      }
       // Holographic reflex sight frame
       metal(GUNBLK); part(0.9, 1.14, 0.5, 0.05, 0.2); part(0.9, 1.32, 0.1, 0.18, 0.03, 0.18); part(0.9, 1.32, 0.1, 0.18, 0.03, -0.18); part(0.9, 1.48, 0.1, 0.03, 0.2);
       if (sil) { metal(GUNBLK); part(7.3, 0.55, 1.6, 0.35, 0.3); O.col(CYBER_C, 2.0); part(5.85, 0.55, 0.05, 0.37, 0.32); }
     } else if (id === 'shotgun') { // Militech Crusher / Carnage tactical cyber-shotgun (matte composite + thermal vents)
       metal(STEEL); part(1.4, 0.52, 2.2, 0.48, 0.32); rod(3.2, 0.74, 11.5, 0.74, 0.23); rod(3.2, 0.28, 10.0, 0.28, 0.21);
       metal(GUNBLK); part(7.0, 0.74, 3.4, 0.26, 0.26);                                                                      // heavy angular barrel heat shroud
-      O.col(CYBER_O, 2.2); for (let i = 0; i < 5; i++) for (const sd of [-1, 1]) part(4.5 + i * 1.1, 0.74, 0.32, 0.05, 0.016, sd * 0.27); // glowing thermal vents
-      O.col(CYBER_Y); for (const sd of [-1, 1]) part(1.4, 0.55, 0.9, 0.16, 0.02, sd * 0.335);                               // hazard yellow receiver plate
+      O.col(HOLE); for (let i = 0; i < 5; i++) for (const sd of [-1, 1]) part(4.5 + i * 1.1, 0.74, 0.32, 0.05, 0.016, sd * 0.27); // glowing thermal vents
+      O.col(CYBER_Y); for (const sd of [-1, 1]) part(1.0, 0.55, 0.32, 0.07, 0.02, sd * 0.335);                               // hazard yellow receiver plate
       metal(GUNBLK); rod(9.85, 0.28, 10.15, 0.28, 0.24); part(9.5, 0.5, 0.14, 0.52, 0.28);
       O.col(HOLE); part(1.6, 0.6, 0.6, 0.16, 0.1, 0.21); rod(11.48, 0.74, 11.54, 0.74, 0.16);
       // Tactical polymer pump grip + matte carbon skeletal stock (replaces hunting wood)
       metal(GUNBLK); part(6.5, 0.24, 1.6, 0.24, 0.36);
       metal(STEEL); for (let i = 0; i < 6; i++) part(5.2 + i * 0.5, 0.24, 0.07, 0.26, 0.38);
-      metal(GUNBLK); part(-2.6, 0.15, 2.2, 0.34, 0.24); bar(-0.2, 0.1, -1.0, -0.75, 0.24, 0.32); part(-4.85, -0.1, 0.18, 0.65, 0.28);
+      metal(GUNBLK); if (!cam.fpOn) part(-2.6, 0.15, 2.2, 0.34, 0.24); bar(-0.2, 0.1, -1.0, -0.75, 0.24, 0.32); if (!cam.fpOn) part(-4.85, -0.1, 0.18, 0.65, 0.28);
       metal(GUNBLK); part(0.8, -0.3, 0.5, 0.05, 0.07); bar(1.3, -0.3, 1.38, 0.05, 0.07, 0.05); metal(STEEL2); bar(0.72, 0.03, 0.66, -0.2, 0.045, 0.05);
       // Open holographic reflex sight
       metal(GUNBLK); part(1.3, 1.02, 0.45, 0.05, 0.2); part(1.3, 1.2, 0.1, 0.18, 0.03, 0.18); part(1.3, 1.2, 0.1, 0.18, 0.03, -0.18); part(1.3, 1.36, 0.1, 0.03, 0.2);
     } else { // Nekomata / Arasaka precision electromagnetic tech sniper rifle
-      metal(GUNBLK); part(3.8, 0.32, 4.9, 0.34, 0.32); part(-2.6, 0.18, 2.3, 0.36, 0.26); part(-2.7, 0.62, 1.1, 0.14, 0.26); bar(-0.1, 0.0, -0.9, -0.75, 0.24, 0.32);
-      metal(STEEL); part(-4.95, -0.05, 0.18, 0.68, 0.28);
-      O.col(CYBER_R); for (const sd of [-1, 1]) part(1.4, 0.42, 1.1, 0.14, 0.02, sd * 0.335);                               // Arasaka crimson chassis plate
+      metal(GUNBLK); part(3.8, 0.32, 4.9, 0.34, 0.32); if (!cam.fpOn) { part(-2.6, 0.18, 2.3, 0.36, 0.26); part(-2.7, 0.62, 1.1, 0.14, 0.26); } bar(-0.1, 0.0, -0.9, -0.75, 0.24, 0.32);
+      metal(STEEL); if (!cam.fpOn) part(-4.95, -0.05, 0.18, 0.68, 0.28);
+      O.col(CYBER_R); for (const sd of [-1, 1]) part(1.4, 0.42, 0.7, 0.06, 0.02, sd * 0.335);                               // Arasaka crimson chassis plate
       metal(STEEL); part(1.2, 0.66, 2.0, 0.38, 0.30); part(8.4, 0.66, 4.7, 0.24, 0.20);                                     // heavy angular railgun barrel shroud
-      O.col(CYBER_C, 2.6); for (const sd of [-1, 1]) { part(7.8, 0.66, 4.1, 0.038, 0.018, sd * 0.215); part(7.8, 0.84, 3.6, 0.024, 0.016, sd * 0.215); } // electromagnetic charge rails
+      metal(STEEL2); rod(8.3, 0.66, 13.13, 0.66, 0.29, 0.16); // electromagnetic charge rails
       O.col(HOLE); rod(13.1, 0.66, 13.2, 0.66, 0.1);
       metal(STEEL2); tube(gp(0.3, 0.72, 0.28), gp(0.15, 0.4, 0.8), 0.07 * gS, 0.07 * gS, 6); orb(gp(0.15, 0.4, 0.8), 0.15 * gS);
       metal(GUNBLK); part(1.1, -0.1, 0.55, 0.05, 0.07); bar(1.6, -0.1, 1.7, 0.1, 0.07, 0.05); part(2.6, -0.1, 0.7, 0.06, 0.2); metal(STEEL2); bar(1.0, 0.2, 0.94, -0.03, 0.045, 0.05);
-      // Smart-optic cyber sniper scope with glowing cyan collar ring
-      metal(GUNBLK); part(2.2, 1.44, 2.4, 0.32, 0.3); rod(-0.3, 1.44, 0.9, 1.44, 0.36, 0.3); rod(3.5, 1.44, 4.8, 1.44, 0.3, 0.44);
-      O.col(CYBER_C, 2.2); rod(4.5, 1.44, 4.65, 1.44, 0.445);
-      metal(GUNBLK); part(1.3, 1.08, 0.18, 0.14, 0.22); part(3.1, 1.08, 0.18, 0.14, 0.22);
-      metal([0.05, 0.24, 0.36]); rod(4.76, 1.44, 4.82, 1.44, 0.38); metal([0.02, 0.06, 0.1]); rod(-0.32, 1.44, -0.29, 1.44, 0.3);
+      // Open optical path. The inner bore widens towards the muzzle so the
+      // forward collar frames the target without covering the reticle.
+      const height = sights.rifle[1], segments = 20;
+      const profile = [[-0.32,0.34],[-0.29,0.41],[0.65,0.41],[1,0.36],
+        [3.5,0.36],[4.5,0.48],[4.65,0.48],[4.8,0.48],[4.8,0.40],
+        [3.5,0.30],[0.64,0.30],[-0.32,0.29],[-0.32,0.31],[-0.32,0.34]];
+      for (let i = 0; i < segments; i++) {
+        const a = TAU*i/segments, b = TAU*(i+1)/segments, mid = (a+b)*0.5;
+        const point = ([x,r], angle) => gp(x, height+r*Math.cos(angle), r*Math.sin(angle));
+        for (let j = 1; j < profile.length; j++) {
+          const u = profile[j-1], v = profile[j];
+          const dx = v[0]-u[0], dr = v[1]-u[1], len = Math.hypot(dx,dr);
+          if (j === 6 || j === 12) O.col(CYBER_C, 1.35);
+          else metal(j >= 9 ? HOLE : j === 1 ? STEEL2 : GUNBLK);
+          O.quad(...point(u,a), ...point(u,b), ...point(v,b), ...point(v,a),
+            -dr/len, dx*Math.cos(mid)/len, dx*Math.sin(mid)/len);
+        }
+      }
+      metal(GUNBLK);
+      for (const x of [1.3,3.1]) part(x, 1.19, 0.18, 0.16, 0.18);
       if (sil) { metal(GUNBLK); part(14.8, 0.66, 1.7, 0.32, 0.26); O.col(CYBER_C, 2.0); part(13.25, 0.66, 0.05, 0.34, 0.28); }
     }
+    if (id==='rifle' || id==='shotgun') {
+      for(const side of [-1,1]){
+        const z=side*(id==='rifle' ? .232 : .284);
+        metal(STEEL2);
+        for(let i=0;i<5;i++) bar(4+i*1.1,.5,4.3+i*1.1,.96,.022,.065,z);
+        O.col(id==='rifle'?CYBER_C:CYBER_O,1.7);
+        part(7.05,.92,2.45,.014,.018,z*1.09);
+      }
+    }
+    // Faceted top cover, inset port, rail teeth and sight clamps. These are
+    // local to the cached mesh, so the wear pattern follows the receiver.
+    const pistol = id === 'pistol', compact = id === 'smg';
+    const width = pistol ? 0.23 : compact ? 0.30 : 0.32;
+    const top = pistol ? 1.05 : compact ? 0.97 : id === 'rifle' ? 1.04 : 1;
+    const [panelX, panelY] = ammoPanel[id];
+    const port = compact ? 2.1 : 1.85;
+    for (const side of [-1,1]) {
+      const z = side * width;
+      metal(STEEL2);
+      bar(panelX+0.08, top-0.16, 0.35, top-0.06, 0.032, 0.036, z*0.9);
+      bar(0.35, top-0.06, 3.18, top-0.06, 0.032, 0.036, z*0.9);
+      metal(GUNBLK);
+      for (let i=0; i<5; i++) {
+        const x = panelX+0.16+i*0.13;
+        bar(x,top-0.44,x+0.11,top-0.16,0.032,0.038,z);
+      }
+      const [sx,sy] = sights[id];
+      if (id !== 'rifle') {
+        metal(STEEL); bar(sx-0.12,sy-0.13,sx,sy+0.085,0.035,0.054,side*0.17);
+      } else {
+        metal(STEEL);
+        for (const x of [0.45,3.6]) rod(x,sy+0.34,x+0.18,sy+0.34,0.095);
+        part(0.02,sy,0.12,0.08,0.065,side*0.42);
+      }
+    }
+    // Left face is visible at low ready. Frame the opening with a machined lip.
+    metal(STEEL2); part(port,top-0.225,0.5,0.115,0.024,-width-0.018);
+    O.col(HOLE); part(port,top-0.225,0.45,0.085,0.017,-width-0.042);
+    metal(STEEL); part(port+0.12,top-0.22,0.29,0.065,0.01,-width-0.062);
+    metal(GUNBLK);
+    for (let i=0; i<4; i++) part(2.56+i*0.17,top-0.21,0.041,0.075,0.026,-width);
+    if (!sil) {
+      const [end,,y] = muzzles[id], r = pistol ? 0.16 : compact ? 0.21 : 0.265;
+      metal(STEEL); rod(end-0.54,y,end-0.1,y,r*1.22,r);
+      metal(STEEL2); rod(end-0.1,y,end-0.012,y,r);
+      O.col(HOLE); rod(end-0.02,y,end,y,r*0.68);
+    }
+    if (!pistol && !compact) {
+      metal(GUNBLK); part(-1.02,0.38,0.27,0.28,0.29);
+      metal(STEEL); part(-1.29,0.38,0.035,0.14,0.19);
+      if (id === 'rifle') { part(2.65,-0.57,0.61,0.62,0.23); metal(STEEL); part(2.65,-1.19,0.65,0.07,0.25); }
+    }
+    O.col(HOLE); part(panelX + 0.072, panelY, 0.065, 0.089, 0.218);
     rodSeg = 6;
   }
   function gunPlain(id, sil) {
     if (id === 'pistol') {
-      O.col(STEEL); part(1.6, 0.75, 1.9, 0.3, 0.24); O.col(GUNBLK); part(1.2, 0.32, 1.45, 0.2, 0.22); part(-0.15, -0.55, 0.42, 0.85, 0.22); part(0.8, -0.1, 0.42, 0.06, 0.1);
+      O.col(BLUED); part(1.6, 0.75, 1.9, 0.3, 0.24); O.col(BLACKED); part(1.2, 0.32, 1.45, 0.2, 0.22); part(-0.15, -0.55, 0.42, 0.85, 0.22); part(0.8, -0.1, 0.42, 0.06, 0.1);
       if (sil) rod(3.5, 0.75, 6.3, 0.75, 0.34);
     } else if (id === 'smg') {
-      O.col(GUNBLK); part(1.6, 0.55, 2.6, 0.42, 0.3); part(-0.1, -0.55, 0.38, 0.8, 0.22); part(1.9, -1.25, 0.36, 1.3, 0.22); part(2.6, 1.05, 0.5, 0.1, 0.08);
-      O.col(STEEL); rod(4.2, 0.6, 5.6, 0.6, 0.17); rod(-1, 0.6, -3.6, 0.3, 0.2); part(-3.7, 0.1, 0.15, 0.6, 0.25);
-      if (sil) { O.col(GUNBLK); rod(5.6, 0.6, 8.8, 0.6, 0.37); }
+      O.col(BLACKED); part(1.6, 0.55, 2.6, 0.42, 0.3); part(-0.1, -0.55, 0.38, 0.8, 0.22); part(1.9, -1.25, 0.36, 1.3, 0.22); part(2.6, 1.05, 0.5, 0.1, 0.08);
+      O.col(BLUED); rod(4.2, 0.6, 5.6, 0.6, 0.17); rod(-1, 0.6, -3.6, 0.3, 0.2); part(-3.7, 0.1, 0.15, 0.6, 0.25);
+      if (sil) { O.col(BLACKED); rod(5.6, 0.6, 8.8, 0.6, 0.37); }
     } else if (id === 'shotgun') {
-      O.col(STEEL); part(1.2, 0.5, 2, 0.45, 0.3); rod(3.2, 0.72, 11.5, 0.72, 0.22); rod(3.2, 0.26, 9.8, 0.26, 0.2);
-      O.col(WOODG); part(6.4, 0.2, 1.5, 0.33, 0.35); rod(-0.8, 0.4, -4.8, -0.5, 0.42, 0.56); part(-0.2, -0.45, 0.35, 0.6, 0.22);
+      O.col(BLUED); part(1.2, 0.5, 2, 0.45, 0.3); rod(3.2, 0.72, 11.5, 0.72, 0.22); rod(3.2, 0.26, 9.8, 0.26, 0.2);
+      O.col(BLACKED); part(6.4, 0.2, 1.5, 0.33, 0.35); rod(-0.8, 0.4, -4.8, -0.5, 0.42, 0.56); part(-0.2, -0.45, 0.35, 0.6, 0.22);
     } else { // rifle
-      O.col(WOODG); part(3.4, 0.25, 4.6, 0.3, 0.3); rod(-0.6, 0.35, -4.9, -0.45, 0.4, 0.56);
-      O.col(STEEL); part(1, 0.62, 1.8, 0.36, 0.28); rod(2, 0.66, 13, 0.66, 0.17); part(0.6, 0.75, 0.15, 0.12, 0.5);
-      O.col(GUNBLK); rod(0.2, 1.36, 4.4, 1.36, 0.3); part(1, 1.02, 0.25, 0.1, 0.12); part(3.4, 1.02, 0.25, 0.1, 0.12);
+      O.col(BLACKED); part(3.4, 0.25, 4.6, 0.3, 0.3); rod(-0.6, 0.35, -4.9, -0.45, 0.4, 0.56);
+      O.col(BLUED); part(1, 0.62, 1.8, 0.36, 0.28); rod(2, 0.66, 13, 0.66, 0.17); part(0.6, 0.75, 0.15, 0.12, 0.5);
+      O.col(BLACKED); rod(0.2, 1.36, 4.4, 1.36, 0.3); part(1, 1.02, 0.25, 0.1, 0.12); part(3.4, 1.02, 0.25, 0.1, 0.12);
       if (sil) rod(13, 0.66, 16.4, 0.66, 0.34);
     }
+    const [x,y] = sights[id];
+    if (id !== 'rifle') {
+      O.col(BLACKED); part(x,y-0.06,0.14,0.16,0.15);
+    }
+    const long = id === 'rifle' || id === 'shotgun';
+    if (long) { O.col(BLUED); part(6.4,0.72,2.9,0.24,0.25); }
+    O.col(id === 'shotgun' ? CYBER_O : CYBER_C, 1.1);
+    part(long ? 6.4 : 2.55, long ? 0.78 : 0.68, long ? 1.8 : 0.68, 0.026, long ? 0.27 : id === 'smg' ? 0.31 : 0.25);
   }
   // A Cyberpunk Errata-style thermal katana: scanned or procedural blade augmented with a superheated molten cutting edge
   // and glowing thermal emitter collar. `blood` (0..1) reddens the steel after a cut.
+  // Cutting edge samples in the packed scan's longitudinal and lateral axes.
+  const edgeProfile=[[.49,-.243],[2.429,-.275],[4.362,-.263],[6.279,-.199],[7.941,-.103],[9.34,.043],[10.779,.217],[11.045,.264],[11.292,.353],[11.396,.417],[11.475,.492],[11.529,.572],[11.559,.696]];
   function sword(len, blood = 0) {
     const scan = G.Props && G.Props.parts && G.Props.parts('katana');
     const pulse = 0.88 + 0.12 * Math.sin(G.time * 14);
@@ -343,11 +440,16 @@
       for (const p of scan) carDraws.push({ mesh: p.near, model: m, paint, tex: p.tex });
       // Superheated thermal cutting edge & glowing heat-emitter collar riding cleanly along the scanned blade
       O.col([1, 0.28, 0.04], 2.4 * pulse); rod(1.18, 0.02, 1.68, 0.02, 0.34, 0.30);
-      const N = 8;
-      for (let i = 0; i < N; i++) {
-        const t = (i + 0.5) / N, a = 1.85 + len * 0.96 * t, y = 0.52 * t * t;
-        O.col([1, 0.24 + 0.25 * (1 - t), 0.04], (2.8 + 1.0 * (1 - t)) * pulse);
-        part(a, y - 0.28, len / (2 * N) + 0.14, 0.055, 0.036);
+      for(let i=1;i<edgeProfile.length;i++){
+        const [a,u]=edgeProfile[i-1], [b,v]=edgeProfile[i];
+        O.col([1,.07,.012],2.2*pulse);
+        bar(1+a*sa,u*sc,1+b*sa,v*sc,.046*sc,.05*sc);
+        O.col([1,.48,.035],3.1*pulse);
+        bar(1+a*sa,(u-.04)*sc,1+b*sa,(v-.04)*sc,.048*sc,.016*sc);
+      }
+      for(let j=0;j<5;j++) {
+        O.col(CYBER_O,1.65*pulse);
+        part(1+(1+j*.52)*sa,.19*sc,.14*sa,.038*sc,.094*sc);
       }
       return;
     }
@@ -431,8 +533,18 @@
       if (pb) {
         const w = Math.pow(i / n, 2.0);
         A.col([1, 0.26, 0.06], 2.6, 0.34 * tr.a * w); A.quad(pb[0], pb[1], pb[2], b[0], b[1], b[2], t[0], t[1], t[2], pt[0], pt[1], pt[2], 0, 1, 0);
-        const mid = lerp3(b, t, 0.7), pmid = lerp3(pb, pt, 0.7);
+        const mid = lerp3(b, t, 0.9), pmid = lerp3(pb, pt, 0.9);
         A.col([1, 0.82, 0.32], 3.8, 0.32 * tr.a * w); A.quad(pmid[0], pmid[1], pmid[2], mid[0], mid[1], mid[2], t[0], t[1], t[2], pt[0], pt[1], pt[2], 0, 1, 0);
+        A.col([.18,.91,1],3.2,.68*tr.a*w);
+        A.quad(...lerp3(pb,pt,.98),...lerp3(b,t,.98),...t,...pt,0,1,0);
+        if(i%2===0) {
+          const age=1-i/n, spark=lerp3(t,pt,.35);
+          spark[1]+=age*(2+Math.sin(i*7)*4-5*age);
+          const tail=lerp3(spark,pt,.54);
+          tail[1]+=.26;
+          A.col([1,.23,.035],4,tr.a*(1-age));
+          A.tri(...spark,...tail,spark[0],spark[1]+.13,spark[2],0,1,0);
+        }
       }
       pb = b; pt = t;
     }
@@ -457,16 +569,16 @@
     const zm = cam.zoom, rl = !melee && e.reloadT > 0 ? Math.sin(Math.PI * clamp(1 - e.reloadT / w.reload, 0, 1)) : 0;
     let R, g, L = null, fast = 16;
     fpS.up += ((aim ? 1 : 0) - fpS.up) * Math.min(1, dt * 12);
-    if (melee) { R = e._bl.h; g = e._bl.d; fast = 999; if (e._bl.two) L = [-2.4, 0, 0]; fpS.id = wid; } // a blade: blade() has already worked out the stance, the draw and the cuts
+    if (melee) { R = add(e._bl.h, [1,0,0], 0.85); g = e._bl.d; fast = 999; if (e._bl.two) L = [-2.4, 0, 0]; fpS.id = wid; } // a blade: blade() has already worked out the stance, the draw and the cuts
     else if (wid === 'pistol') { // low at her side, raised to fire, or lined up under the crosshair
-      R = mix(mix([6, -3.4, 2.5], [6.6, -2.9, 1.9], fpS.up), [6.8, -1.5, 0.1], zm); g = [1, -0.26 * (1 - fpS.up) * (1 - zm), -0.05 * (1 - zm)]; // fired one-handed
+      R = mix(mix([5.85, -2.48, 2.52], [5.6, -2.05, 1.9], fpS.up), [7.65, -sights.pistol[1], 0], zm); g = [1, -0.14 * (1 - fpS.up) * (1 - zm), -0.27 * (1 - zm)]; // fired one-handed
     } else { // a long gun: the sights (or the scope) come up to just under the crosshair, and the other hand goes under the fore-end
-      const top = wid === 'rifle' ? 1.95 : wid === 'smg' ? 1.45 : 1.25;
-      R = mix(mix([5.2, -2.6, 1.7], [5.2, -2.4, 1.5], fpS.up), [4.8, -top, 0.25], zm); g = [1, -0.2 * (1 - fpS.up) * (1 - zm), -0.1 * (1 - zm)];
-      L = [wid === 'smg' ? 2.2 : 4.2, -0.5, -0.1];
+      const top = sights[wid][1];
+      R = mix(mix([5.92, -2.22, 2.52], [6, -2.14, 2.14], fpS.up), [7.1, -top, 0], zm); g = [1, -0.12 * (1 - fpS.up) * (1 - zm), -0.24 * (1 - zm)];
+      L = wid === 'smg' ? [2.04,-0.76,0] : wid === 'shotgun' ? [5.7,0.04,0] : [4.65,0.13,0];
     }
     if (rl) { R = [R[0], R[1] - 1.5 * rl, R[2]]; g = [g[0], g[1] + 0.45 * rl, g[2] - 0.3 * rl]; L = [0.3, -1.5, -0.2]; } // reloading: the muzzle comes up and the other hand goes to the magazine
-    R = [R[0] - kickB * 0.9, R[1] + Math.sin(e._ph * 2) * 0.1 * e._amt, R[2] + Math.cos(e._ph) * 0.14 * e._amt]; g = [g[0], g[1] + kickB * 0.22, g[2]];
+    R = [R[0] - kickB * 0.9, R[1] + Math.sin(e._ph * 2) * 0.1 * e._amt * (1-zm), R[2] + Math.cos(e._ph) * 0.14 * e._amt * (1-zm)]; g = [g[0], g[1] + kickB * 0.22, g[2]];
     if (fpS.id !== wid) { fpS.id = wid; fpS.R = [R[0] - 1, R[1] - 4.5, R[2] + 0.6]; fpS.g = g; } // a weapon just drawn comes up from below
     const k = Math.min(1, dt * fast);
     fpS.R = mix(fpS.R, R, k); fpS.g = mix(fpS.g, g, k);
@@ -540,6 +652,8 @@
     const mg = G.magic, lk = fit.look;
     lk[7] = e.ink && e.ink.length ? 1 : 0; lk[11] = 0;
     if (lk[7] && mg) { const g = clamp(1 - (G.time - (mg.castAt === undefined ? -9 : mg.castAt)) / 1.1, 0, 1), cc = typeof mg.castCol === 'string' ? rgb(mg.castCol) : mg.castCol || [1, 0.3, 0.4]; lk[8] = cc[0]; lk[9] = cc[1]; lk[10] = cc[2]; lk[11] = 2.4 * g * g; }
+    if (lk[11]<.01) lk.set([0,.88,1],8);
+    if (G.aiming) lk[11]=Math.max(lk[11],.52);
     if (mg && mg.veil > 0) lk[7] = 2; // veiled: the shader leaves only an outline of her
   }
   // Her own head is left out of the view from her eyes (her reflection in the street keeps it) — and her neck with it where the
@@ -620,7 +734,11 @@
       if (BL.id) wid = BL.id;
       if (wid && !G.WEAPONS[wid].melee && (aimT > 0 || G.aiming)) aim = wid === 'pistol' ? 1 : 2;
     } else if (kind === 'guard' || kind === 'cop') { wid = 'pistol'; aim = e.state === 'alert' ? 1 : 0; }
-    if (z < 3) { D.col(BLACK, 0, 0.3).disc(e.x, 0.6, e.y, 6 * HS, 8); if (lod < 2) cast(e.x, e.y, 3.6 * HS, 29 * HS); }
+    if (z < 3 && lod < 2) cast(e.x, e.y, 3.6 * HS, 29 * HS);
+    { // where the feet meet what she stands on, a street or a roof: it spreads and thins as she leaves it
+      const on = z < 3 ? 0 : Math.min(z, G.topAt ? G.topAt(e.x, e.y) : 0), up = Math.max(0, z - on), al = e.swim || e.climb ? 0 : 0.6 * Math.max(0, 1 - up / 34);
+      if (al > 0.02) { D.col(BLACK); under(e.x, on + 0.6, e.y, Math.cos(a), Math.sin(a), (6.2 + up * 0.12) * HS, (7.6 + up * 0.12) * HS, al, lod ? DOT : SPOT, 8); }
+    }
 
     const c = Math.cos(a), s = Math.sin(a), v = e._v, climb = isP && !!e.climb, air = isP && e.air && !climb, low = isP && e.sneak && !climb && !air;
     const w = wid ? G.WEAPONS[wid] : null, melee = !!(w && w.melee), ready = !isP && wid && (e.state === 'investigate' || e.state === 'search'), phone = kind === 'civ' && e.panicT > 0;
@@ -724,25 +842,39 @@
       if (!armLen) { const m = PE.pose(fit.st, Fm, Object.assign({}, o, { hands: [null, [90, 0, 4]], elbows: null })); armLen = Math.hypot(m.hand[1][0] - m.arm[1][0], m.hand[1][1] - m.arm[1][1], m.hand[1][2] - m.arm[1][2]); }
       // where the arm would fall short (looking steeply up) the body is brought closer, rather than the weapon sinking out of view
       const need = (P, S) => { const d = [P[0] - S[0], P[1] - S[1], P[2] - S[2]], l = Math.hypot(d[0], d[1], d[2]) || 1; return [d[0], d[1], d[2]].map(v => (v * Math.max(0, l - armLen * 0.96)) / l); };
-      const TL = Lg ? [T[0] + g[0] * Lg[0] + gu0[0] * Lg[1] + gr0[0] * Lg[2], T[1] + g[1] * Lg[0] + gu0[1] * Lg[1] + gr0[1] * Lg[2], T[2] + g[2] * Lg[0] + gu0[2] * Lg[1] + gr0[2] * Lg[2]] : null;
-      let sh = need(T, M.arm[1]);
+      // The IK target is a wrist, not the middle of the object. Use the
+      // same closed hand as the wheel, rolling the palm onto the contact.
+      const hold = (point, fingers, thumb, side) => {
+        const pd = norm(fingers), th = norm(add(thumb,pd,-(thumb[0]*pd[0]+thumb[1]*pd[1]+thumb[2]*pd[2])));
+        const palm = side ? cross(th,pd) : cross(pd,th);
+        return { wrist:add(add(point,pd,-(side ? 0.94 : 1.11)*HS),palm,-0.41*HS), pd, th };
+      };
+      const contact = (x,y,z) => add(add(add(T,g,x*HS),gu0,y*HS),gr0,z*HS);
+      const right = melee ? hold(T, add(B.f,g,-0.4), g, 1)
+        : hold(contact(0.05,-0.47,0), add(g,gu0,0.24), gu0, 1);
+      const vertical = wid === 'smg' || e.reloadT > 0;
+      const left = !Lg ? null : melee ? hold(contact(...Lg),right.pd,g,0)
+        : vertical ? hold(contact(...Lg),g,gu0,0)
+        : hold(contact(...Lg),add(gr0,g,0.42),g,0);
+      const TL = left?.wrist;
+      let sh = need(right.wrist, M.arm[1]);
       if (TL) sh = add(sh, need(TL, add(M.arm[0], sh)));
       const sl = Math.hypot(sh[0], sh[1], sh[2]);
       if (sl > 6 * HS) sh = sh.map(v => (v * 6 * HS) / sl);
       const rel = P => { const x = P[0] - M.chest[0] - sh[0], y = P[1] - M.chest[1] - sh[1], q = P[2] - M.chest[2] - sh[2]; return [(x * c + q * s) / HS, y / HS, (q * c - x * s) / HS]; };
       o.hip = [sh[1] / HS, -(sh[0] * c + sh[2] * s) / HS, (sh[2] * c - sh[0] * s) / HS]; // the hips are placed in the skeleton's own axes: (up, back, right)
-      o.hands = [TL ? rel(TL) : melee ? null : [1, -7.5, -3.4], rel(T)]; // with a pistol the other arm hangs at her side, out of the way
-      o.elbows = [TL ? [-0.2, -0.5, -1] : [-0.3, -1, -0.9], [-0.3, -0.75, 0.9]];
-      if (!melee) { // the hands lie along the gun and are turned to hold it, whatever angle the forearms come in at
-        const fr = v => [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s];
-        o.point = [TL ? fr(g) : null, fr([g[0] - gu0[0] * 0.3, g[1] - gu0[1] * 0.3, g[2] - gu0[2] * 0.3])];
-        o.thumb = [TL ? fr([-gr0[0], -gr0[1], -gr0[2]]) : null, fr(gu0)]; // right: knuckles upright behind the grip; left: palm up under the fore-end
-      }
+      o.hands = [TL ? rel(TL) : melee ? null : [1, -7.5, -3.4], rel(right.wrist)]; // with a pistol the other arm hangs at her side, out of the way
+      o.elbows = [TL ? [-0.2, -0.5-cam.zoom, -1] : [-0.3, -1, -0.9], [-0.3, -0.75-cam.zoom, 0.9]];
+      const fr = v => [v[0]*c+v[2]*s, v[1], v[2]*c-v[0]*s];
+      o.point = [left && fr(left.pd), fr(right.pd)];
+      o.thumb = [left && fr(left.th), fr(right.th)];
+      o.fingers = {clip:DRV.fing, t:DRV.ft, trigger:!melee};
       M = PE.pose(fit.st, Fm, o);
       draw = M => {
-        grip(M.hand[1], g, melee ? cs(BL.u) : B.u);
-        if (melee) bladeDraw(e, w.range * 0.34, cam.eye, cs);
-        else { gun(wid, e.sil[wid], true); fpMuzzle = gp(wid === 'pistol' ? (e.sil.pistol ? 6.6 : 3.8) : wid === 'smg' ? (e.sil.smg ? 9.1 : 5.9) : wid === 'shotgun' ? 11.8 : e.sil.rifle ? 16.7 : 13.3, 0.72); }
+        // Anchor the sight to the camera target at full ADS, independent of IK tolerance.
+        grip(T, g, melee ? cs(BL.u) : B.u);
+        if (melee) bladeDraw(e, w.range * 0.34, add(cam.eye,B.f,0.85*HS), cs);
+        else { gun(wid, e.sil[wid], true); const muzzle=muzzles[wid]; fpMuzzle=gp(muzzle[e.sil[wid]?1:0],muzzle[2]); }
       };
     } else if (isP) fpS.id = null;
     const ch = { fig: fit.fig, st: fit.st, pal: fit.pal, fit2: fit.fit2, look: fit.look, fine: lod === 0 && (e.x - cam.eye[0]) ** 2 + (e.y - cam.eye[2]) ** 2 < 300 * 300, skin: fit.skin, hair: fit.hair, acc: lod < 2 ? fit.acc : null, lod };
@@ -771,7 +903,7 @@
   // A dead body plays the death clip once and stays where it ends.
   function corpse(b, L, lod, kind) {
     const fit = fitOf(b, kind, L), t = G.time - (b.deadAt === undefined ? -99 : b.deadAt), c = Math.cos(b.bodyAng), s = Math.sin(b.bodyAng), g = clamp(t / 1.4, 0, 1), key = b.x + ',' + b.y;
-    D.col([0.36, 0.03, 0.07], 0, 0.55 * g).disc(b.x, 0.5, b.y, 13 * g, 9);
+    if (!b.ko) D.col([0.36, 0.03, 0.07], 0, 0.55 * g).disc(b.x, 0.5, b.y, 13 * g, 9); // (someone choked out lies the same way, but in no blood)
     if (t < 3 || fit.key !== key) { // once it has settled there is nothing to work out again unless it is dragged
       Fm.o = [b.x, 0, b.y]; Fm.f = [c * HS, 0, s * HS]; Fm.r = [-s * HS, 0, c * HS]; Fm.u = [0, HS, 0];
       PE.pose(fit.st, Fm, { fig: fit.fig, hair: fit.hair, build: fit.build, base: { clip: 'Death01', t, loop: false } });
@@ -790,6 +922,23 @@
     return best && { p: best, d: Math.sqrt(bd) };
   }
   // The shadow a street lamp throws from something w wide and h tall: it points away from the lamp and stretches with distance.
+  // The dark under something that stands on the ground: an oval along (c, s), `al` dark in the middle and gone at the rim. `rings` says how it
+  // thins on the way out, as pairs [how far out, how dark]. (There is one under everybody and everything in sight, so it is kept to few corners.)
+  const SOFT = [0.52, 1, 0.76, 0.42, 1, 0], SPOT = [0.4, 0.6, 1, 0], DOT = [1, 0], ROUND = {};
+  for (const n of [8, 14]) ROUND[n] = Float32Array.from({ length: n * 2 + 2 }, (_, i) => (i % 2 ? Math.sin : Math.cos)(((i >> 1) / n) * TAU));
+  function under(x, y, z, c, s, long, wide, al, rings, n) {
+    const T = ROUND[n];
+    let r0 = 0, a0 = al;
+    for (let k = 0; k < rings.length; k += 2) {
+      const r1 = rings[k], a1 = al * rings[k + 1];
+      for (let i = 0; i < n * 2; i += 2) {
+        const p = T[i] * long, q = T[i + 1] * wide, u = T[i + 2] * long, v = T[i + 3] * wide, px = p * c - q * s, pz = p * s + q * c, ux = u * c - v * s, uz = u * s + v * c;
+        D.al = a0; D.v(x + px * r0, y, z + pz * r0, 0, 1, 0, 0, 0); if (k) { D.v(x + ux * r0, y, z + uz * r0, 0, 1, 0, 0, 0); D.al = a1; D.v(x + ux * r1, y, z + uz * r1, 0, 1, 0, 0, 0); D.al = a0; D.v(x + px * r0, y, z + pz * r0, 0, 1, 0, 0, 0); }
+        D.al = a1; D.v(x + px * r1, y, z + pz * r1, 0, 1, 0, 0, 0); D.v(x + ux * r1, y, z + uz * r1, 0, 1, 0, 0, 0);
+      }
+      r0 = r1; a0 = a1;
+    }
+  }
   function cast(x, z, w, h) {
     const l = lampNear(x, z);
     if (!l || l.d < 8) return;
@@ -829,7 +978,8 @@
     const body = [bx[0], bx[1], bx[2], 0, by[0], by[1], by[2], 0, bz[0], bz[1], bz[2], 0, x - by[0] * py, py - by[1] * py, z - by[2] * py, 1];
     const at = (a, b, d) => [body[12] + bx[0] * a + by[0] * b + bz[0] * d, body[13] + bx[1] * a + by[1] * b + bz[1] * d, body[14] + bx[2] * a + by[2] * b + bz[2] * d]; // a point on the body, in the world
     const lit = c.lights && !dead, paint = dead ? rgb(c.col).map(v => v * 0.25) : rgb(c.col), d2 = (x - cam.eye[0]) ** 2 + (z - cam.eye[2]) ** 2, close = d2 < 560 * 560;
-    D.col(BLACK, 0, 0.5).ybox(x, z, 0.4, 0.7, L / 2 + 1.5, hw + 1.5, cs, sn);
+    D.col(BLACK); under(x, 0.55, z, cs, sn, L * 0.58, hw * 1.28, 0.62, close ? SOFT : SPOT, close ? 14 : 8); // the dark under the chassis, going soft past the sills, and darker yet where each tyre stands
+    if (close) for (const ax of M.axles) for (const sd of [-1, 1]) under(x + cs * ax - sn * sd * (hw - M.ww / 2), 0.6, z + sn * ax + cs * sd * (hw - M.ww / 2), cs, sn, M.r * 1.2, M.ww, 0.75, DOT, 8);
     cast(x, z, hw + 2, 17);
     const hl = lit ? 2.3 : dead ? 0 : 0.07, tl = dead ? 0 : c.braking ? 3.4 : lit ? 1.6 : 0.14;
     const cab = cam.seat && c === G.player.car ? OWN_CAB : cabOf(M)[dead || c.mode === 'parked' ? 0 : c.mode === 'traffic' && s.seed > 0.68 ? 2 : 1]; // seen through the glass: seats, and whoever is driving
@@ -838,42 +988,63 @@
       { const k = M.ws.c; OWN_CAB[0] = k[0]; OWN_CAB[1] = k[4]; OWN_CAB[2] = k[6] - 0.12; OWN_CAB[4] = k[3]; }
       const cb = cabOf(M)[0], xd = cb[6], yb = cb[1], w = cb[2], zd = w * 0.52, up = clamp(cb[5] - yb - 3.05, 0, 1.4);
       const bxA = (a, b, d, ha, hb, hd) => { const q = at(a, b, d); O.obox(q[0], q[1], q[2], bx[0] * ha, bx[1] * ha, bx[2] * ha, by[0] * hb, by[1] * hb, by[2] * hb, bz[0] * hd, bz[1] * hd, bz[2] * hd); };
-      const acc = c.type === 'sports' ? [1, 0.16, 0.28] : c.type === 'police' || c.type === 'sedan' ? [0.04, 0.92, 1] : [0.98, 0.85, 0.08];
-      // Angular matte-carbon dash body, upper cowl visor, and center tunnel
-      O.col([0.045, 0.048, 0.058]); bxA(xd - 2.3, yb - 1.45, 0, 2.9, 1.7, w * 1.08);
-      O.col([0.032, 0.035, 0.044]); bxA(xd - 4.45, yb + 0.58 + up / 2, zd, 1.25, 0.85 + up / 2, 2.55); // sculpted digital binnacle
-      O.col([0.02, 0.022, 0.028]); bxA(xd - 5.58, yb + 0.58 + up, zd, 0.06, 0.72, 2.32); // smoked display backing
-      // Ambient cyber LED accent strip along dash lip
-      O.col(acc, lit ? 0.75 : 0.04); bxA(xd - 5.22, yb + 0.22, 0, 0.04, 0.045, w * 0.96);
-      { // Segmented synthwave RPM bar (cyan -> yellow -> crimson) + digital speed bar + status LEDs
-        const f = Math.min(1, Math.abs(sp) / (c.t.max * 1.08)), rev = dead ? 0 : 0.14 + 0.82 * ((f * 4.2) % 1) * Math.min(1, 0.28 + f * 5.5), gy = yb + 0.62 + up;
-        const N = 14;
-        for (let i = 0; i < N; i++) {
-          const u = i / (N - 1), on = lit && u <= rev;
-          const col = u > 0.78 ? [1, 0.16, 0.24] : u > 0.52 ? [0.99, 0.88, 0.08] : [0.05, 0.92, 1];
-          O.col(on ? col : [0.06, 0.09, 0.12], on ? 1.1 : 0.04);
-          bxA(xd - 5.66, gy + 0.24 + u * 0.08, zd - 1.95 + u * 3.9, 0.03, 0.18 + u * 0.1, 0.1);
-        }
-        for (let i = 0; i < 10; i++) { // horizontal speed bar under RPM
-          const u = i / 9, on = lit && u <= f;
-          O.col(on ? acc : [0.05, 0.07, 0.1], on ? 0.95 : 0.03);
-          bxA(xd - 5.66, gy - 0.18, zd - 1.7 + u * 2.5, 0.03, 0.07, 0.1);
-        }
-        // Brake / status indicator pips on right of binnacle
-        O.col(c.braking ? [1, 0.12, 0.2] : [0.22, 0.05, 0.07], lit && c.braking ? 1.5 : 0.05); bxA(xd - 5.66, gy - 0.18, zd + 1.45, 0.03, 0.09, 0.22);
-        O.col([0.05, 0.92, 1], lit ? 0.9 : 0.04); bxA(xd - 5.66, gy - 0.42, zd + 1.45, 0.03, 0.06, 0.22);
+      const cyan = [0.04, 0.92, 1], red = [1, 0.1, 0.22], gold = [1, 0.78, 0.06];
+      const acc = c.type === 'sports' ? red : c.type === 'taxi' || c.type === 'truck' ? [1, 0.46, 0.05] : cyan;
+      // Display elements sit on the driver-facing side of the bezel. One quad per LED.
+      const face = xd - 3.55, gy = yb + 0.34 + up - 0.14 * up / 1.4;
+      const led = (x, y, z, h, w) => O.quad(...at(x,y+h,z-w), ...at(x,y+h,z+w), ...at(x,y-h,z+w), ...at(x,y-h,z-w), -bx[0], -bx[1], -bx[2]);
+      O.col(rgb('#10121a')); bxA(xd - 1.25, yb - 1.65, 0, 1.75, 1.78, w * 1.08);
+      O.col(rgb('#252930')); bxA(face + 1, gy, zd, 0.96, 0.95, 2.5);
+      O.col(rgb('#090c12')); bxA(face + 0.42, gy + 0.96, zd, 0.72, 0.09, 2.57);
+      led(face, gy, zd, 0.86, 2.35);
+      O.col(acc, lit ? 0.8 : 0.03);
+      led(xd - 3.02, yb - 0.04, 0, 0.036, w);
+      const inset = c.type === 'truck' ? 0.66 : 0.05; // clear the armoured windscreen frame
+      for (const side of [-1, 1]) tube(at(M.ws.xb, M.ws.yb, side * (M.ws.c[6] - inset)), at(M.ws.xt - 0.25, M.ws.yt - 0.4, side * (M.ws.pillarWidth - inset)), 0.045, 0.045, 5);
+
+      // Five simulated ratios for the display only. Keep fifth at redline at top speed.
+      const f = Math.min(1, Math.abs(sp) / c.t.max), gear = Math.min(5, 1 + Math.floor(f * 5));
+      const rev = 0.14 + 0.86 * (sp < 0 ? Math.min(1, f * 3) : f * 5 - gear + 1);
+      for (let i = 0; i < 18; i++) {
+        const u = i / 17, on = lit && u <= rev;
+        O.col(on ? (u > 0.78 ? red : u > 0.55 ? gold : cyan) : rgb('#101b22'), on ? 1.12 : 0);
+        led(face - 0.02, gy + 0.41 + u * 0.04, zd - 0.935 + i * 0.11, 0.075 + u * 0.04, 0.041);
       }
-      // Center console holographic tactical screen + vector grid bars + backlit toggle switches
-      O.col([0.02, 0.03, 0.045]); bxA(xd - 5.18, yb - 0.92, 0, 0.08, 0.82, 1.72);
-      O.col([0.04, 0.72, 0.88], lit ? 0.55 : 0.02); bxA(xd - 5.26, yb - 0.3, 0, 0.02, 0.04, 1.55); bxA(xd - 5.26, yb - 1.5, 0, 0.02, 0.04, 1.55);
+      const digit = (z, n) => {
+        const mask = [63,6,91,79,102,109,125,7,127,111,64][n];
+        for (let j = 0; j < 7; j++) if (mask & (1 << j)) {
+          const horizontal = j % 3 === 0;
+          led(face - 0.02, gy - 0.1 + [2,1,-1,-2,-1,1,0][j] * 0.134,
+            z + [0,1,1,0,-1,-1,0][j] * 0.16, horizontal ? 0.029 : 0.112, horizontal ? 0.14 : 0.03);
+        }
+      };
+      O.col(cyan, lit ? 1.05 : 0);
+      const speed = Math.round(Math.abs(sp) * 0.45);
+      for (let i = 0; i < 3; i++) digit(zd - 0.22 + 0.47 * (i - 1), Math.floor(speed / 10 ** (2 - i)) % 10);
+      O.col(gold, lit ? 1 : 0); digit(zd + 0.88, sp < -1 ? 10 : sp < 1 ? 0 : gear);
+      O.col(c.braking ? red : cyan, lit ? 0.9 : 0);
+      led(face - 0.02, gy - 0.1, zd + 0.56, 0.19, 0.022);
+      for (let i = 0; i < 16; i++) {
+        O.col(i < f * 16 ? acc : rgb('#17212c'), lit && i < f * 16 ? 1 : 0);
+        led(face - 0.02, gy - 0.62, zd - 1.05 + i * 0.14, 0.047, 0.055);
+      }
+      // Centre stack with a moving locator and backlit rocker switches.
+      const panel = xd - 3.25, cy = gy - 0.75;
+      O.col(rgb('#181d24')); bxA(panel + 1, cy - 0.28, 0, 0.98, 1.26, 1.64);
+      O.col(rgb('#06131e')); led(panel, cy, 0, 0.85, 1.5);
+      O.col(cyan, lit ? 0.34 : 0);
+      for (let i = -3; i <= 3; i++) {
+        led(panel - 0.01, cy + i * 0.24, -0.63, 0.012, 0.72);
+        led(panel - 0.01, cy, -0.63 + i * 0.24, 0.72, 0.012);
+      }
+      O.col(gold, lit ? 1 : 0); led(panel - 0.02, cy + 0.38 * Math.sin(c.ang), -0.63 + 0.38 * Math.cos(c.ang), 0.06, 0.06);
       for (let i = 0; i < 4; i++) {
-        const bw = 0.45 + 0.8 * (((i * 0.37 + Math.sin(G.time * 1.6 + i) * 0.15) % 1 + 1) % 1);
-        O.col(i === 0 ? [0.99, 0.88, 0.08] : [0.05, 0.85, 0.98], lit ? 0.7 : 0.02);
-        bxA(xd - 5.27, yb - 0.56 - i * 0.24, -1.35 + bw * 0.55, 0.02, 0.055, bw * 0.55);
+        const bw = 0.18 + [f, rev, 0.6, 0.28][i] * 0.35;
+        O.col(i ? cyan : gold, lit ? 0.8 : 0); led(panel - 0.02, cy + 0.48 - i * 0.31, 0.26 + bw, 0.05, bw);
       }
-      for (let i = 0; i < 5; i++) { // backlit tactile console toggle switches
-        O.col(i === 0 ? [1, 0.2, 0.25] : i === 4 ? [0.99, 0.85, 0.08] : [0.05, 0.85, 0.95], lit ? 0.65 : 0.02);
-        bxA(xd - 5.24, yb - 1.92, -1.2 + i * 0.6, 0.06, 0.07, 0.12);
+      for (let i = -2; i <= 2; i++) {
+        O.col(TYRE); bxA(panel, cy - 1.14, i * 0.55, 0.12, 0.19, 0.19);
+        O.col(i < 0 ? red : gold, lit ? 0.85 : 0); led(panel - 0.13, cy - 1.08, i * 0.55, 0.04, 0.13);
       }
       // Digital rear-view camera mirror
       O.col([0.025, 0.028, 0.035]); bxA(M.ws.xt + 1.1, cb[7] - 0.75, 0, 0.14, 0.42, 1.48);
@@ -881,15 +1052,24 @@
       // Cyberpunk steering wheel with glowing 12-o'clock marker and hub telemetry ring
       O.col([0.11, 0.115, 0.13]);
       const R = 1.85, th0 = -s.steer * 5, st = Math.sin(0.42), ct = Math.cos(0.42), rim = a => at(xd - 6.0 + st * Math.sin(a) * R, yb + 0.05 + up + ct * Math.sin(a) * R, zd + Math.cos(a) * R), hub = at(xd - 6.0, yb + 0.05 + up, zd);
+      // The flat section stays below both grips in the driver's rotating frame.
+      const turn = DRV.turn * Math.tanh(th0 / DRV.turn);
+      const wheel = a => {
+        const cut = Math.max(0, -0.78 - Math.sin(a));
+        if (!cut) return rim(turn + a);
+        const u = Math.sin(a + turn) + cut * Math.cos(turn), v = Math.cos(a + turn) - cut * Math.sin(turn);
+        return at(xd - 6 + st * u * R, yb + 0.05 + up + ct * u * R, zd + v * R);
+      };
       for (let i = 0; i < 36; i++) {
-        const a0 = (i / 36) * TAU, topMark = Math.abs(a0 - Math.PI / 2) < 0.14;
-        O.col(topMark ? acc : [0.11, 0.115, 0.13], topMark && lit ? 0.85 : 0);
-        tube(rim(th0 + a0), rim(th0 + ((i + 1.15) / 36) * TAU), 0.2, 0.2, 8);
+        const mark = i === 8 || i === 9 || i === 0 || i === 17;
+        O.col(mark ? (i < 8 ? red : cyan) : rgb('#191c22'), mark && lit ? 0.9 : 0);
+        tube(wheel(i * TAU / 36), wheel((i + 1.12) * TAU / 36), 0.2, 0.2, 8);
       }
-      O.col([0.09, 0.095, 0.11]);
-      for (const a of [0, Math.PI, Math.PI * 1.5]) tube(hub, rim(th0 + a), 0.24, 0.15, 5);
-      orb(hub, 0.56, 8, 4);
-      O.col(acc, lit ? 0.9 : 0.04); orb(at(xd - 6.45, yb + 0.05 + up, zd), 0.2, 6, 3); // glowing hub emblem
+      O.col(rgb('#252a30'));
+      for (const a of [0, Math.PI, Math.PI * 1.5]) tube(hub, wheel(a), 0.24, 0.15, 5);
+      bxA(xd - 6, yb + 0.05 + up, zd, 0.36, 0.43, 0.63);
+      O.col(acc, lit ? 1 : 0);
+      for (const side of [-1, 1]) tube(at(xd - 6.39, yb + up + 0.19, zd + side * 0.29), at(xd - 6.39, yb + up - 0.1, zd), 0.047, 0.047, 5);
       O.col([0.08, 0.085, 0.095]); tube(hub, at(xd - 4.2, yb - 0.75, zd), 0.3, 0.3, 6);
       if (lit) { dashLight = at(xd - 6.6, yb + 1.3 + up, zd); dashCol = [acc[0] * 0.28 + 0.04, acc[1] * 0.28 + 0.06, acc[2] * 0.28 + 0.08]; }
       O.col([0.03, 0.032, 0.038]); bxA((M.ws.c[0] + xd) / 2, 4, 0, (xd - M.ws.c[0]) / 2 + 1, 0.25, w * 1.12); // floor
@@ -897,7 +1077,12 @@
     }
     for (let i = 0; i < 2; i++) for (const sd of [-1, 1]) { // wheels: the front pair steer, all four turn with the road
       const st = (i ? 0 : s.steer) + (sd > 0 ? 0 : Math.PI), th = close ? (sd > 0 ? -s.spin : s.spin) : 0, ca = Math.cos(st), sa = Math.sin(st), ct = Math.cos(th), sth = Math.sin(th);
-      const ex = img(ca, 0, sa), ez = img(-sa, 0, ca), ax = M.axles[i], zs = sd * (hw - M.ww / 2 + 0.5);
+      const ex = img(ca, 0, sa), ez = img(-sa, 0, ca), ax = M.axles[i], zs = sd * (hw - M.ww / 2 + 0.5 + (i ? M.rearOffset || 0 : 0));
+      if (d2 < 220 * 220) { // Calipers steer with the knuckle but never spin with the rim.
+        const r = M.r, offset = M.ww / 2 - 0.46;
+        const pos = k => X[k] * ax + Z[k] * zs + ez[k] * offset - ex[k] * sd * 0.44 * r;
+        O.col(rgb('#483b40')).obox(x + pos(0), r, z + pos(2), ex[0]*0.09*r, 0, ex[2]*0.09*r, 0, 0.18*r, 0, ez[0]*0.06, 0, ez[2]*0.06, 0);
+      }
       carDraws.push({ mesh: M.wheel, paint, model: [ex[0] * ct, sth, ex[2] * ct, 0, -ex[0] * sth, ct, -ex[2] * sth, 0, ez[0], 0, ez[2], 0, x + X[0] * ax + Z[0] * zs, M.r, z + X[2] * ax + Z[2] * zs, 1] });
     }
     const boxAt = (a, b, d, ha, hb, hd) => { const p = at(a, b, d); O.obox(p[0], p[1], p[2], bx[0] * ha, bx[1] * ha, bx[2] * ha, by[0] * hb, by[1] * hb, by[2] * hb, bz[0] * hd, bz[1] * hd, bz[2] * hd); };
@@ -913,15 +1098,31 @@
     if (c.type === 'police') { // NCPD-style wide twin-tier strobing red/cyan LED roof bar + push-bumper grille strobes
       const on = c.siren && !dead, f = Math.floor(G.time * 8) % 2, y = M.roof;
       O.col(TYRE); boxAt(M.cab, y + 0.3, 0, 2.0, 0.32, 8.2);
-      O.col([1, 0.1, 0.2], on ? (f ? 3.8 : 0.25) : 0.2); boxAt(M.cab, y + 1.15, -4.1, 1.4, 0.55, 3.8);
-      O.col([0.05, 0.55, 1], on ? (f ? 0.25 : 3.8) : 0.2); boxAt(M.cab, y + 1.15, 4.1, 1.4, 0.55, 3.8);
-      O.col([0.95, 0.98, 1], on ? 1.8 : 0.08); boxAt(M.cab, y + 1.15, 0, 1.4, 0.48, 0.7);
-      if (on) {
-        O.col([1, 0.1, 0.2], f ? 0.2 : 3.4); boxAt(L / 2 + 1.5, 8.2, -2.5, 0.2, 0.45, 0.85);
-        O.col([0.05, 0.55, 1], f ? 3.4 : 0.2); boxAt(L / 2 + 1.5, 8.2, 2.5, 0.2, 0.45, 0.85);
+      O.col(TYRE); boxAt(M.cab, y + 1.07, 0, 1.55, 0.08, 7.96);
+      for (const side of [-1, 1]) {
+        const flash = f === +(side < 0), color = side < 0 ? [1, 0.06, 0.14] : [0.04, 0.42, 1];
+        O.col(color, on && flash ? 3.2 : 0.15); boxAt(M.cab, y + 0.8, side * 4, 1.52, 0.19, 3.8);
+        O.col(color, on && !flash ? 3 : 0.15); boxAt(M.cab, y + 1.34, side * 4, 1.28, 0.19, 3.5);
+        boxAt(L / 2 + 1.96, 8.2, side * 2.5, 0.17, 0.28, 1.12);
       }
     }
-    if (c.type === 'taxi') { O.col(TYRE); boxAt(M.cab, M.roof + 0.35, 0, 2.4, 0.35, 4.4); O.col([0.99, 0.88, 0.08], dead ? 0 : 1.7); boxAt(M.cab, M.roof + 1.25, 0, 2.1, 0.65, 3.9); O.col([0.05, 0.92, 1], dead ? 0 : 1.4); boxAt(M.cab, M.roof + 1.25, 0, 2.25, 0.2, 1.1); O.col([1, 0.16, 0.22], dead ? 0 : 2.2); boxAt(M.ws.xb - 1.5, M.ws.yb + 1.2, -M.ws.w * 0.6, 0.1, 0.7, 1.5); } // cyber-taxi holo pod + for-hire lamp
+    if (c.type === 'taxi') {
+      const y = M.roof + 1.24;
+      O.col(TYRE); boxAt(M.cab, y, 0, 1.68, 1.25, 4.4);
+      O.col([1, 0.63, 0.04], dead ? 0 : 1.4); boxAt(M.cab, y + 1.27, 0, 1.59, 0.1, 4.18);
+      O.col([0.05, 0.92, 1], dead ? 0 : 1.25); boxAt(M.cab, y - 0.97, 0, 1.74, 0.09, 4.05);
+      if (d2 < 210 * 210) { // 空車 in a seven-row dot matrix on the front of the pod
+        const rows = ['000100001111111','111111100001000','101010101111111','010001001001001','011111001111111','000100000001000','111111101111111'];
+        rows.forEach((row, i) => {
+          for (const run of row.matchAll(/1+/g)) {
+            const z = (7 - run.index) * 0.28, h = y + 0.8 - i * 0.22, x = M.cab + 1.7;
+            const left = z + 0.12, right = z - 0.28 * run[0].length + 0.16;
+            O.quad(...at(x,h,left), ...at(x,h,right), ...at(x,h-0.17,right), ...at(x,h-0.17,left), ...bx);
+          }
+        });
+      }
+      O.col([1, 0.16, 0.22], dead ? 0 : 1.4); boxAt(M.ws.xb - 1.5, M.ws.yb + 1.2, -M.ws.w * 0.6, 0.1, 0.7, 1.5);
+    }
     if (dead) for (let i = 0; i < 3; i++) { // smoke from the bonnet
       const t = (G.time * 0.5 + i / 3) % 1;
       mist(x + cs * L * 0.3 + Math.sin(i * 2.1 + G.time) * 3, 14 + t * 46, z + sn * L * 0.3, 5 + t * 9, [0.3, 0.3, 0.32], 0.4 * (1 - t));
@@ -1130,346 +1331,96 @@
     G.meshSet(H.mesh, B);
   }
 
-  // ------------------------------------------------------------ 3D outer-city megabuilding skyline & 3D sky AV traffic
-  const SKY_MAT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  const SKY_WHITE = new Float32Array([1, 1, 1]);
-  const SKYLINE = (function () {
-    const texC = document.createElement('canvas'), maskC = document.createElement('canvas');
-    texC.width = maskC.width = 1024; texC.height = maskC.height = 1024;
-    const g = texC.getContext('2d'), m = maskC.getContext('2d'), rn = G.rng(20771);
-    g.fillStyle = '#070a12'; g.fillRect(0, 0, 1024, 1024);
-    m.fillStyle = '#000'; m.fillRect(0, 0, 1024, 1024);
-    // Columns 0..2: three seamless vertical skyscraper window facades (64 storeys per 1024px)
-    const styles = [
-      { bg: '#09111f', band: '#050912', cols: 14, lit: 0.34, pal: ['#4be8ff', '#9ecfff', '#ffbc54', '#00d8ff'], glow: [85, 138] }, // corporate curtainwall
-      { bg: '#10131c', band: '#080a10', cols: 12, lit: 0.30, pal: ['#ff9c3a', '#ffd266', '#46dcff', '#ff2a6d'], glow: [78, 128] }, // brutalist megabuilding
-      { bg: '#070a11', band: '#04060b', cols: 16, lit: 0.25, pal: ['#00e5ff', '#ff1e56', '#72b8ff', '#fcee0a'], glow: [92, 145] }, // obsidian arcology
-    ];
-    styles.forEach((st, ci) => {
-      const x0 = ci * 256;
-      g.fillStyle = st.bg; g.fillRect(x0, 0, 256, 1024);
-      for (let fl = 0; fl < 64; fl++) {
-        const y = fl * 16, mech = (fl % 16 === 0) || (ci === 1 && fl % 8 === 0);
-        g.fillStyle = st.band; g.fillRect(x0, y, 256, mech ? 11 : 4);
-        if (mech) {
-          if (rn() < 0.45) {
-            const ac = st.pal[Math.floor(rn() * st.pal.length)];
-            g.fillStyle = ac; g.fillRect(x0 + 8, y + 6, 240, 2);
-            m.fillStyle = 'rgb(105,105,105)'; m.fillRect(x0 + 8, y + 6, 240, 2);
-          }
-          continue;
-        }
-        const cw = 256 / st.cols, rowOn = rn() < 0.78;
-        let runCol = st.pal[Math.floor(rn() * st.pal.length)], runLeft = 0;
-        for (let k = 0; k < st.cols; k++) {
-          const wx = x0 + k * cw;
-          g.fillStyle = st.band; g.fillRect(wx, y, 2.2, 16);
-          if (!rowOn) continue;
-          if (runLeft <= 0 && rn() < st.lit) { runLeft = 1 + Math.floor(rn() * (ci === 0 ? 5 : 3)); runCol = st.pal[Math.floor(rn() * st.pal.length)]; }
-          if (runLeft-- > 0) {
-            const ww = cw - 4.2, wh = ci === 2 ? 7 : 9, wy = y + (ci === 2 ? 6 : 5);
-            const dim = 0.55 + rn() * 0.45;
-            g.fillStyle = runCol; g.globalAlpha = dim; g.fillRect(wx + 2.2, wy, ww, wh); g.globalAlpha = 1;
-            const gv = Math.round((st.glow[0] + rn() * (st.glow[1] - st.glow[0])) * dim);
-            m.fillStyle = `rgb(${gv},${gv},${gv})`; m.fillRect(wx + 2.2, wy, ww, wh);
-          }
-        }
-      }
-      if (ci === 2) { // diagonal structural exo-bracing on obsidian arcologies
-        g.strokeStyle = '#04060b'; m.strokeStyle = '#000'; g.lineWidth = m.lineWidth = 4;
-        for (let y = 0; y < 1024; y += 128) {
-          for (const ctx2 of [g, m]) { ctx2.beginPath(); ctx2.moveTo(x0, y); ctx2.lineTo(x0 + 256, y + 128); ctx2.moveTo(x0 + 256, y); ctx2.lineTo(x0, y + 128); ctx2.stroke(); }
-        }
-      }
-    });
-    // Column 3: four stacked 256x256 cyberpunk mega-billboards
-    const boards = [
-      { bg: '#090714', fg: '#ff1f5a', ac: '#00e8ff', jp: '陽炎重工', en: 'KAGERŌ CORP', sub: 'SECTOR 01 // ORBITAL' },
-      { bg: '#04121b', fg: '#00ecff', ac: '#fcee0a', jp: '義眼光学', en: 'KIROSHI', sub: 'OPTICS // MK.IV' },
-      { bg: '#120d05', fg: '#fcee0a', ac: '#ff7b1c', jp: '仮想網', en: 'SORA-NET', sub: '24H NEURAL LINK' },
-      { bg: '#110618', fg: '#ff2b8a', ac: '#7c4dff', jp: '紅蝶夢', en: 'AKAI SYNTH', sub: 'NIGHT DISTRICT' },
-    ];
-    boards.forEach((bd, i) => {
-      const bx = 768, by = i * 256;
-      g.fillStyle = bd.bg; g.fillRect(bx, by, 256, 256);
-      m.fillStyle = '#000'; m.fillRect(bx, by, 256, 256);
-      for (const [ctx2, lit] of [[g, false], [m, true]]) {
-        ctx2.save(); ctx2.translate(bx, by);
-        ctx2.strokeStyle = lit ? 'rgb(120,120,120)' : bd.fg; ctx2.lineWidth = 5; ctx2.strokeRect(10, 10, 236, 236);
-        ctx2.fillStyle = lit ? 'rgb(132,132,132)' : bd.ac; ctx2.fillRect(18, 22, 220, 8); ctx2.fillRect(18, 226, 220, 6);
-        ctx2.textAlign = 'center'; ctx2.textBaseline = 'middle';
-        ctx2.fillStyle = lit ? 'rgb(142,142,142)' : bd.fg;
-        ctx2.font = '900 54px "Hiragino Sans","Noto Sans CJK JP",sans-serif'; ctx2.fillText(bd.jp, 128, 92, 212);
-        ctx2.fillStyle = lit ? 'rgb(125,125,125)' : '#f2f7ff';
-        ctx2.font = '900 30px "Arial Black",sans-serif'; ctx2.fillText(bd.en, 128, 156, 214);
-        ctx2.fillStyle = lit ? 'rgb(112,112,112)' : bd.ac;
-        ctx2.font = '700 15px monospace'; ctx2.fillText(bd.sub, 128, 198, 212);
-        ctx2.restore();
-      }
-      g.fillStyle = 'rgba(0,0,0,0.34)'; m.fillStyle = 'rgba(0,0,0,0.45)';
-      for (let y = by; y < by + 256; y += 5) { g.fillRect(bx, y, 256, 1.5); m.fillRect(bx, y, 256, 1.5); }
-    });
-    const tex = G.tex(texC, maskC, true);
-
-    const SKY_NEON = [[0.0, 0.88, 1.0], [1.0, 0.14, 0.36], [1.0, 0.60, 0.08], [0.98, 0.84, 0.08], [0.52, 0.28, 1.0]];
-    const SLATE = [0.065, 0.08, 0.12], OBS = [0.036, 0.046, 0.072], STEEL = [0.11, 0.135, 0.18];
-
-    function addTower(Bs, Bw, cx, cz, w, d, h, ang, kind, style, neon, r, withBoard) {
-      const cs = Math.cos(ang), sn = Math.sin(ang);
-      const pt = (lx, ly, lz) => [cx + lx * cs - lz * sn, ly, cz + lx * sn + lz * cs];
-      const u0 = style * 0.25 + 0.008, u1 = (style + 1) * 0.25 - 0.008;
-      // Rotated 3D box (crisp flat-faceted for fast static batches)
-      function rbox(B, lx0, y0, lz0, lx1, y1, lz1, col, em = 0) {
-        const mx = (lx0 + lx1) * 0.5, my = (y0 + y1) * 0.5, mz = (lz0 + lz1) * 0.5;
-        const hx = Math.abs(lx1 - lx0) * 0.5, hy = Math.abs(y1 - y0) * 0.5, hz = Math.abs(lz1 - lz0) * 0.5;
-        const p = pt(mx, my, mz);
-        B.col(col, em).obox(p[0], p[1], p[2], hx * cs, 0, hx * sn, 0, hy, 0, -hz * sn, 0, hz * cs, 0);
-      }
-      // Rotated 3D tapered / slanted prism with tiled window UVs and roof cap
-      function prism(lx0, lz0, lx1, lz1, y0, y1, taper = 1, slopeX = 0) {
-        const mx = (lx0 + lx1) * 0.5, mz = (lz0 + lz1) * 0.5, hw = (lx1 - lx0) * 0.5 * taper, hd = (lz1 - lz0) * 0.5 * taper;
-        const tyL = y1 - slopeX * 0.5, tyR = y1 + slopeX * 0.5;
-        const b0 = pt(lx0, y0, lz1), b1 = pt(lx1, y0, lz1), b2 = pt(lx1, y0, lz0), b3 = pt(lx0, y0, lz0);
-        const t0 = pt(mx - hw, tyL, mz + hd), t1 = pt(mx + hw, tyR, mz + hd), t2 = pt(mx + hw, tyR, mz - hd), t3 = pt(mx - hw, tyL, mz - hd);
-        const vSpan = Math.max(0.45, (y1 - y0) / 360);
-        Bs.col([0.92, 0.94, 0.98], 0);
-        const faces = [[t0, t1, b1, b0], [t1, t2, b2, b1], [t2, t3, b3, b2], [t3, t0, b0, b3]];
-        for (const [a, b, c, dd] of faces) {
-          const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
-          const vx = dd[0] - a[0], vy = dd[1] - a[1], vz = dd[2] - a[2];
-          let nx = vy * uz - vz * uy, ny = vz * ux - vx * uz, nz = vx * uy - vy * ux;
-          const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
-          Bs.quad(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], dd[0], dd[1], dd[2], nx, ny, nz, u0, 0, u1, vSpan);
-        }
-        const rx = t2[0] - t3[0], ry = t2[1] - t3[1], rz = t2[2] - t3[2];
-        const sx = t0[0] - t3[0], sy = t0[1] - t3[1], sz = t0[2] - t3[2];
-        let nx = ry * sz - rz * sy, ny = rz * sx - rx * sz, nz = rx * sy - ry * sx;
-        const nl = Math.hypot(nx, ny, nz) || 1;
-        if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
-        Bw.col(OBS, 0).quad(t3[0], t3[1], t3[2], t2[0], t2[1], t2[2], t1[0], t1[1], t1[2], t0[0], t0[1], t0[2], nx / nl, ny / nl, nz / nl);
-      }
-      function spire(lx, lz, y0, len, phase) {
-        const p = pt(lx, y0, lz), rad = Math.max(2.2, w * 0.018);
-        Bw.col(STEEL, 0).tube(p[0], y0, p[2], p[0], y0 + len, p[2], rad, rad * 0.35, 5);
-        const br = Math.max(4.5, rad * 2.1);
-        rbox(Bw, lx - br, y0 + len - br * 0.4, lz - br, lx + br, y0 + len + br * 1.4, lz + br, [1, 0.08, 0.08], 18.05 + (phase % 0.9));
-      }
-      function board(lx, ly, lz, bw, bh, side, slot) {
-        const bu0 = 0.76, bu1 = 0.99, bv0 = slot * 0.25 + 0.01, bv1 = (slot + 1) * 0.25 - 0.01;
-        const out = side * (d * 0.5 + Math.max(12, w * 0.06)), s0 = -side * bw * 0.5, s1 = side * bw * 0.5;
-        const a = pt(lx + s0, ly + bh * 0.5, out), b = pt(lx + s1, ly + bh * 0.5, out);
-        const c = pt(lx + s1, ly - bh * 0.5, out), dd = pt(lx + s0, ly - bh * 0.5, out);
-        const nx = -side * sn, nz = side * cs;
-        Bs.col([0.96, 0.96, 1], 0).quad(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], dd[0], dd[1], dd[2], nx, 0, nz, bu0, bv0, bu1, bv1);
-        rbox(Bw, lx - bw * 0.52, ly - bh * 0.52, side > 0 ? d * 0.44 : out + 2, lx + bw * 0.52, ly + bh * 0.52, side > 0 ? out - 2 : -d * 0.44, OBS, 0);
-      }
-
-      const hw = w * 0.5, hd = d * 0.5, ph = r();
-      if (kind === 0) { // Brutalist Stepped Ziggurat / Arasaka Arcology
-        const y1 = h * 0.30, y2 = h * 0.72, y3 = h * 0.92;
-        prism(-hw, -hd, hw, hd, -20, y1, 0.90, 0);
-        // 4 leaning corner buttresses climbing the podium
-        for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-          const bp = pt(sx * hw * 0.94, y1 * 0.55, sz * hd * 0.94);
-          Bw.col(SLATE, 0).obox(bp[0], bp[1], bp[2], hw * 0.14 * cs, 0, hw * 0.14 * sn, -sx * hw * 0.12 * cs + sz * hd * 0.12 * sn, y1 * 0.65, -sx * hw * 0.12 * sn - sz * hd * 0.12 * cs, -hd * 0.14 * sn, 0, hd * 0.14 * cs, 0);
-        }
-        rbox(Bw, -hw * 0.92, y1 - 3, -hd * 0.92, hw * 0.92, y1 + 3, hd * 0.92, neon, 1.05);
-        prism(-hw * 0.78, -hd * 0.78, hw * 0.78, hd * 0.78, y1, y2, 0.92, 0);
-        rbox(Bw, -hw * 0.74, y2 - 3, -hd * 0.74, hw * 0.74, y2 + 3, hd * 0.74, neon, 1.15);
-        prism(-hw * 0.56, -hd * 0.56, hw * 0.56, hd * 0.56, y2, y3, 0.92, 0);
-        rbox(Bw, -hw * 0.34, y3, -hd * 0.34, hw * 0.34, h, hd * 0.34, SLATE, 0);
-        spire(-hw * 0.14, 0, h, h * 0.16 + 70, ph);
-        spire(hw * 0.14, 0, h, h * 0.11 + 45, ph + 0.45);
-      } else if (kind === 1) { // Twin Bridged Corporate Towers
-        const gap = hw * 0.16, h2 = h * (0.78 + r() * 0.14);
-        prism(-hw, -hd * 0.85, -gap, hd * 0.85, -20, h, 0.96, w * 0.18);
-        prism(gap, -hd * 0.85, hw, hd * 0.85, -20, h2, 0.96, -w * 0.18);
-        for (const frac of [0.42, 0.68]) { // high-altitude 3D skybridges
-          const by = h2 * frac, bh = Math.max(18, h * 0.032);
-          rbox(Bw, -gap - 6, by, -hd * 0.42, gap + 6, by + bh, hd * 0.42, SLATE, 0);
-          rbox(Bw, -gap - 6, by - 3, -hd * 0.44, gap + 6, by, hd * 0.44, neon, 1.15);
-        }
-        rbox(Bw, -gap - 5, h * 0.15, -hd * 0.87, -gap + 1, h * 0.96, -hd * 0.82, neon, 1.0);
-        rbox(Bw, gap - 1, h2 * 0.15, hd * 0.82, gap + 5, h2 * 0.96, hd * 0.87, neon, 1.0);
-        spire(-hw * 0.55, 0, h + w * 0.08, h * 0.15 + 60, ph);
-        spire(hw * 0.55, 0, h2 + w * 0.08, h2 * 0.12 + 45, ph + 0.5);
-      } else if (kind === 2) { // Cyberpunk H-Series Megabuilding with Exo-Pylons & Cantilevered Overhang
-        const y1 = h * 0.50, y2 = h * 0.59, y3 = h * 0.92;
-        prism(-hw * 0.90, -hd * 0.90, hw * 0.90, hd * 0.90, -20, y1, 1, 0);
-        prism(-hw * 0.76, -hd * 0.76, hw * 0.76, hd * 0.76, y1, y2, 1, 0); // recessed mechanical waist
-        rbox(Bw, -hw * 0.95, y2 - 4, -hd * 0.95, hw * 0.95, y2 + 2, hd * 0.95, neon, 1.15);
-        prism(-hw * 0.94, -hd * 0.94, hw * 0.94, hd * 0.94, y2, y3, 1, 0); // cantilevered upper mass
-        for (const sx of [-1, 1]) for (const sz of [-1, 1]) { // 4 heavy external corner exoskeleton pylons
-          const px0 = sx > 0 ? hw * 0.82 : -hw * 1.04, px1 = sx > 0 ? hw * 1.04 : -hw * 0.82;
-          const pz0 = sz > 0 ? hd * 0.82 : -hd * 1.04, pz1 = sz > 0 ? hd * 1.04 : -hd * 0.82;
-          rbox(Bw, px0, -20, pz0, px1, y3 + 18, pz1, SLATE, 0);
-          rbox(Bw, sx * hw * 1.03, y1 * 0.4, sz * hd * 0.91, sx * hw * 1.06, y3 + 12, sz * hd * 0.96, neon, 1.0);
-        }
-        rbox(Bw, -hw * 0.65, y3, -hd * 0.65, hw * 0.65, h, hd * 0.65, OBS, 0);
-        rbox(Bw, -hw * 0.68, h - 5, -hd * 0.68, hw * 0.68, h, hd * 0.68, neon, 1.1);
-        spire(0, 0, h, h * 0.14 + 65, ph);
-      } else if (kind === 3) { // Slanted Glass Blade Spire
-        const sl = w * 0.58, mid = h * 0.56;
-        prism(-hw, -hd * 0.82, hw, hd * 0.82, -20, mid, 0.96, 0);
-        rbox(Bw, -hw * 0.94, mid, -hd * 0.78, hw * 0.94, mid + 14, hd * 0.78, OBS, 0);
-        rbox(Bw, -hw * 0.96, mid + 4, -hd * 0.80, hw * 0.96, mid + 9, hd * 0.80, neon, 1.1);
-        prism(-hw * 0.94, -hd * 0.78, hw * 0.94, hd * 0.78, mid + 14, h, 0.92, sl);
-        // Crisp glowing vertical edge blades along high corners
-        rbox(Bw, hw * 0.88, h * 0.12, hd * 0.72, hw * 0.94, h + sl * 0.48, hd * 0.78, neon, 1.15);
-        rbox(Bw, hw * 0.88, h * 0.12, -hd * 0.78, hw * 0.94, h + sl * 0.48, -hd * 0.72, neon, 1.15);
-        spire(hw * 0.62, 0, h + sl * 0.32, h * 0.18 + 80, ph);
-      } else { // Harbor Industrial Arcology / Reactor Complex
-        const y1 = h * 0.66, y2 = h * 0.88;
-        prism(-hw * 0.85, -hd, hw * 0.45, hd, -20, y1, 0.95, 0);
-        prism(-hw * 0.68, -hd * 0.78, hw * 0.30, hd * 0.78, y1, y2, 0.96, 0);
-        for (const sz of [-0.46, 0.46]) { // twin external cylindrical silos with glowing pressure collars
-          const sp = pt(hw * 0.72, 0, sz * d), sr = Math.min(hw * 0.32, hd * 0.40);
-          Bw.col(SLATE, 0).tube(sp[0], -20, sp[2], sp[0], y1 * 0.92, sp[2], sr, sr * 0.94, 9);
-          Bw.col(neon, 1.1).tube(sp[0], y1 * 0.78, sp[2], sp[0], y1 * 0.81, sp[2], sr * 1.03, sr * 1.03, 9);
-        }
-        rbox(Bw, -hw * 0.72, y2 - 4, -hd * 0.82, hw * 0.34, y2 + 2, hd * 0.82, neon, 1.05);
-        spire(-hw * 0.42, -hd * 0.32, y2, h * 0.24 + 90, ph);
-        spire(-hw * 0.42, hd * 0.32, y2, h * 0.24 + 90, ph + 0.33);
-      }
-      if (withBoard) {
-        const bw = Math.min(w * 0.68, 220), bh = bw * 0.95;
-        board(0, h * (0.48 + r() * 0.16), 0, bw, bh, 1, Math.floor(r() * 4));
-        if (r() < 0.55) board(0, h * (0.48 + r() * 0.16), 0, bw, bh, -1, Math.floor(r() * 4));
-      }
-    }
-
-    // 1) Fixed 1:1 world-space perimeter megabuildings strictly outside playable [0..WX] x [0..WZ]
-    const wFac = new G.Batch(8192), wTrim = new G.Batch(8192), rw = G.rng(8821);
-    const WX = G.WORLD_W, WZ = G.WORLD_H;
-    const placePerimeter = (x, z, ang, tallScale = 1, boardP = 0.55) => {
-      const kind = Math.floor(rw() * 5), style = Math.floor(rw() * 3), neon = SKY_NEON[Math.floor(rw() * SKY_NEON.length)];
-      const w = 155 + rw() * 210, d = 140 + rw() * 190, h = (380 + rw() * rw() * 880) * tallScale;
-      addTower(wFac, wTrim, x, z, w, d, h, ang + (rw() - 0.5) * 0.24, kind, style, neon, rw, rw() < boardP);
+  // ------------------------------------------------------------ the towers beyond the map, and the traffic in the air
+  const THIN = 0.24; // how much of the street's fog there is up where the outer towers rise and the traffic flies (see uAir in gl.js)
+  // An aerial vehicle: a low wedge, knife-edged at the nose and cut off square at the tail, with a lift pod along each side.
+  // Faces as corners [forward, up, right] round the edge, and what each is made of: 0 hull, 1 glass, 2 thruster, 3 headlight, 4 running light.
+  const WEDGE = (function () {
+    const out = [], add = (mat, mid, ...p) => {
+      const [a, b, c] = p, x1 = b[0] - a[0], y1 = b[1] - a[1], z1 = b[2] - a[2], x2 = c[0] - a[0], y2 = c[1] - a[1], z2 = c[2] - a[2], n = [y1 * z2 - z1 * y2, z1 * x2 - x1 * z2, x1 * y2 - y1 * x2];
+      const l = (n[0] * (a[0] - mid[0]) + n[1] * (a[1] - mid[1]) + n[2] * (a[2] - mid[2]) < 0 ? -1 : 1) * Math.hypot(n[0], n[1], n[2]);
+      for (let i = 1; i < p.length - 1; i++) for (const q of [p[0], p[i], p[i + 1]]) out.push([q[0], q[1], q[2], n[0] / l, n[1] / l, n[2] / l, mat]);
     };
-    // West riverbank skyline (dense near old town z=0..5600, continuing down entire west river)
-    for (let z = -1400; z <= WZ + 1200; z += (z < 5600 ? 480 : 960)) {
-      placePerimeter(-390 - rw() * 420, z + (rw() - 0.5) * 200, Math.PI * 0.5, z < 5600 ? 1.15 : 0.95, 0.55);
-      if (z < 6400 || rw() < 0.6) placePerimeter(-1150 - rw() * 900, z + (rw() - 0.5) * 320, Math.PI * 0.5, 1.38, 0.4);
+    const M = [-4, 0.8, 0];
+    add(0, M, [26, -0.6, -2.4], [26, -0.6, 2.4], [8, 2.4, 4.4], [8, 2.4, -4.4]); add(1, M, [8, 2.4, -4.4], [8, 2.4, 4.4], [-3, 5.4, 3.2], [-3, 5.4, -3.2]); add(0, M, [-3, 5.4, -3.2], [-3, 5.4, 3.2], [-21, 3.4, 5], [-21, 3.4, -5]); // hood, windscreen, roof
+    add(0, M, [26, -0.6, -2.4], [26, -0.6, 2.4], [5, -2.6, 7.4], [5, -2.6, -7.4]); add(0, M, [5, -2.6, -7.4], [5, -2.6, 7.4], [-21, -1.8, 8], [-21, -1.8, -8]); // underside
+    add(0, M, [-21, 3.4, -5], [-21, 3.4, 5], [-21, 1.2, 8.6], [-21, -1.8, 8], [-21, -1.8, -8], [-21, 1.2, -8.6]); // tail
+    for (const s of [-1, 1]) {
+      add(0, M, [26, -0.6, 2.4 * s], [4, 0.6, 8 * s], [8, 2.4, 4.4 * s]); add(1, M, [8, 2.4, 4.4 * s], [4, 0.6, 8 * s], [-3, 5.4, 3.2 * s]); add(0, M, [-3, 5.4, 3.2 * s], [4, 0.6, 8 * s], [-21, 1.2, 8.6 * s], [-21, 3.4, 5 * s]);
+      add(0, M, [26, -0.6, 2.4 * s], [5, -2.6, 7.4 * s], [4, 0.6, 8 * s]); add(0, M, [4, 0.6, 8 * s], [5, -2.6, 7.4 * s], [-21, -1.8, 8 * s], [-21, 1.2, 8.6 * s]);
+      const P = [-12, 0, 11.4 * s], a = 8.8 * s, b = 13.6 * s; // the pod: another wedge
+      add(0, P, [4, -0.4, a], [4, -0.4, b], [-8, 2.4, b], [-8, 2.4, a]); add(0, P, [-8, 2.4, a], [-8, 2.4, b], [-25, 1.8, b], [-25, 1.8, a]); add(0, P, [4, -0.4, a], [4, -0.4, b], [-25, -1.8, b], [-25, -1.8, a]);
+      for (const r of [a, b]) add(0, P, [4, -0.4, r], [-8, 2.4, r], [-25, 1.8, r], [-25, -1.8, r]);
+      add(2, P, [-25.1, 1.3, 9.6 * s], [-25.1, 1.3, 12.8 * s], [-25.1, -1.3, 12.8 * s], [-25.1, -1.3, 9.6 * s]);
+      add(3, M, [24.6, -0.2, 2.9 * s], [17, 0.1, 5.1 * s], [17, -0.9, 5.3 * s], [24.6, -0.7, 3 * s]);
+      add(4, P, [2, 0.2, b * 1.01], [-24, 0.35, b * 1.01], [-24, -0.15, b * 1.01], [2, -0.1, b * 1.01]);
     }
-    // North rim corporate arcologies (behind Temple, Estate, Shin-Kagerō & Higashiyama)
-    for (let x = -1200; x <= WX + 1200; x += (x < 9200 ? 520 : 980)) {
-      placePerimeter(x + (rw() - 0.5) * 220, -400 - rw() * 440, 0, x < 9200 ? 1.2 : 1.0, 0.55);
-      if (x < 10500 || rw() < 0.55) placePerimeter(x + (rw() - 0.5) * 340, -1200 - rw() * 920, 0, 1.45, 0.35);
-    }
-    // East coast & South bay offshore arcologies
-    for (let z = -600; z <= WZ + 800; z += 960) placePerimeter(WX + 460 + rw() * 1150, z + (rw() - 0.5) * 300, -Math.PI * 0.5, 1.2, 0.35);
-    for (let x = -600; x <= WX + 800; x += 980) placePerimeter(x + (rw() - 0.5) * 320, WZ + 480 + rw() * 1200, Math.PI, 1.15, 0.35);
-
-    // 2) 360° distant horizon 3D megabuilding rings (true 3D geometry & reflections with subtle camera parallax)
-    const fFac = new G.Batch(8192), fTrim = new G.Batch(8192), rf = G.rng(49103);
-    for (const [count, rMin, rMax, hMin, hMax, wMin, wMax, boardP] of [
-      [28, 5200, 5950, 1100, 2250, 290, 520, 0.35],
-      [22, 6300, 7000, 1650, 2850, 410, 720, 0.20],
-    ]) {
-      for (let i = 0; i < count; i++) {
-        const a = (i / count) * TAU + (rf() - 0.5) * (TAU / count) * 0.45;
-        const rad = rMin + rf() * (rMax - rMin);
-        const cx = Math.cos(a) * rad, cz = Math.sin(a) * rad;
-        const kind = Math.floor(rf() * 5), style = Math.floor(rf() * 3), neon = SKY_NEON[Math.floor(rf() * SKY_NEON.length)];
-        const w = wMin + rf() * (wMax - wMin), d = w * (0.72 + rf() * 0.42), h = hMin + rf() * rf() * (hMax - hMin);
-        addTower(fFac, fTrim, cx, cz, w, d, h, a + Math.PI * 0.5 + (rf() - 0.5) * 0.45, kind, style, neon, rf, rf() < boardP);
-      }
-    }
-    return {
-      tex,
-      world: { fac: G.mesh(wFac), trim: G.mesh(wTrim) },
-      far: { fac: G.mesh(fFac), trim: G.mesh(fTrim) },
-      mcx: WX * 0.5, mcz: WZ * 0.5,
-    };
+    return out;
   })();
-  G.skyline = SKYLINE;
-
-  function drawSkyline(fog) {
-    G.glGrime(0); G.glSign(0);
-    // Distant 360° 3D megabuilding rings: subtle 8% world parallax keeps them behind all city streets & inside far=9000
-    SKY_MAT[12] = cam.eye[0] - (cam.eye[0] - SKYLINE.mcx) * 0.08;
-    SKY_MAT[13] = 0;
-    SKY_MAT[14] = cam.eye[2] - (cam.eye[2] - SKYLINE.mcz) * 0.08;
-    G.glFog(fog * 0.125);
-    G.drawAt(SKYLINE.far.fac, SKY_MAT, SKY_WHITE, SKYLINE.tex);
-    G.drawAt(SKYLINE.far.trim, SKY_MAT, SKY_WHITE);
-    // Fixed 1:1 outer perimeter megabuildings (true 1:1 parallax along river, north rim & bay)
-    G.glFog(fog * 0.27);
-    G.draw(SKYLINE.world.fac, SKYLINE.tex);
-    G.draw(SKYLINE.world.trim);
-    G.glFog(fog);
+  // They keep to lanes fixed in the world, spread out along them by a seed and carried along by the clock: one lane each way, at its own height, above every avenue
+  // and street; and two loops round the city between the rows of outer towers, where the heavy ones go.
+  const AV_CITY = [], AV_RING = [];
+  (function () {
+    const r = G.rng(77207), HEADS = [[0.35, 0.9, 1], [1, 0.62, 0.2]], HULLS = [[0.15, 0.18, 0.25], [0.21, 0.21, 0.24], [0.17, 0.1, 0.13], [0.09, 0.17, 0.2]];
+    const fill = (list, len, gap, lane) => { const n = Math.floor(len / gap); for (let i = 0; i < n; i++) list.push({ lane, s: ((i + 0.15 + r() * 0.7) / n) * len, sc: lane.sc * (0.9 + r() * 0.3), head: HEADS[r() < 0.6 ? 0 : 1], hull: HULLS[Math.floor(r() * 4)], ph: r() * TAU, d2: 0 }); };
+    [G.AX, G.SY].forEach((edges, ew) => edges.forEach((e, i) => { for (const dir of [-1, 1]) {
+      const len = ew ? G.WORLD_W : G.WORLD_H;
+      fill(AV_CITY, len, 3000, { ew, c: (e + 2) * G.TS - dir * 26, dir, len, y: 290 + 140 * ew + 70 * (dir > 0) + 280 * (i % 2), v: 130 + r() * 80, sc: 1 }); // eight levels, so that no two lanes that cross are at the same one
+    } }));
+    if (G.skyline) G.skyline.lanes.forEach((off, i) => fill(AV_RING, G.skyline.lapLength(off), 2600, { off, dir: i ? 1 : -1, len: G.skyline.lapLength(off), v: 190 + 40 * i, sc: 2.1 + 0.5 * i }));
+  })();
+  function avAt(a, t, o) { // where one is at time t: fills o with x, height, z
+    const L = a.lane, s = (((a.s + L.dir * L.v * t) % L.len) + L.len) % L.len;
+    if (L.off) { // it weaves a little from side to side, and up and down among the towers
+      const [x, z, h] = G.skyline.lap(L.off, s), lap = (s / L.len) * TAU, w = 60 * Math.sin(lap * 27 + a.ph); // (a whole number of weaves to the lap, or it would jump where the loop closes)
+      o[0] = x + Math.sin(h) * w; o[2] = z - Math.cos(h) * w; o[1] = 430 + a.ph * 105 + 90 * Math.sin(lap * 12 + a.ph * 3);
+    } else { const w = 9 * Math.sin(s * 0.004 + a.ph); o[0] = L.ew ? s : L.c + w; o[2] = L.ew ? L.c + w : s; o[1] = L.y + 14 * Math.sin(s * 0.0017 + a.ph); }
+    return L.off ? 1 : Math.min(1, s / 1000, (L.len - s) / 1000); // a lane over the city ends at its edge, and they dwindle to nothing as they reach it
   }
-
-  // Real 3D flying AV traffic cruising above city avenues and weaving between the 3D skyline megabuildings
-  const avO = new G.Batch(2048), avA = new G.Batch(1024), mAvO = G.mesh(null, true), mAvA = G.mesh(null, true);
-  const SKY_AVS = (function () {
-    const r = G.rng(77207), list = [];
-    const dirs = [0, Math.PI, Math.PI * 0.5, -Math.PI * 0.5, Math.PI * 0.25, -Math.PI * 0.75];
-    for (let i = 0; i < 42; i++) {
-      const city = i < 24;
-      const ang = city ? dirs[i % dirs.length] : r() * TAU;
-      const warm = Math.cos(ang) + Math.sin(ang) < 0;
-      list.push({
-        city, ang,
-        u0: (r() - 0.5) * (city ? 6400 : 8800),
-        v0: (r() - 0.5) * (city ? 6400 : 8800),
-        y: city ? 235 + (i % 6) * 62 + r() * 24 : 580 + r() * 940,
-        spd: (city ? 120 + r() * 115 : 175 + r() * 145),
-        sc: city ? 0.95 + r() * 0.45 : 1.75 + r() * 0.85,
-        head: warm ? [1.0, 0.60, 0.14] : [0.10, 0.92, 1.0],
-        ph: r() * TAU,
-      });
-    }
-    return list;
-  })();
+  const avO = new G.Batch(8192), avA = new G.Batch(4096), mAvO = G.mesh(null, true), mAvA = G.mesh(null, true), AV_MAT = [null, [[0.03, 0.07, 0.1], 0.25], [[1, 0.1, 0.06], 2.4], null, null];
+  const P0 = [0, 0, 0], P1 = [0, 0, 0], P2 = [0, 0, 0];
   function skyTraffic() {
     avO.reset(); avA.reset();
-    const ex = cam.eye[0], ez = cam.eye[2], t = G.time;
-    const wrap = (v, span) => ((v % span) + span * 1.5) % span - span * 0.5;
-    for (const a of SKY_AVS) {
-      const span = a.city ? 6400 : 8800, cs = Math.cos(a.ang), sn = Math.sin(a.ang);
-      const rx = -sn, rz = cs; // right vector
-      const u = wrap(a.u0 + t * a.spd - (ex * cs + ez * sn), span);
-      const v = wrap(a.v0 - (ex * rx + ez * rz), span);
-      const x = ex + cs * u + rx * v, z = ez + sn * u + rz * v;
-      if (!a.city && u * u + v * v < 1400 * 1400) continue; // keep giant skyline AVs out in the tower canyons
-      const y = a.y + Math.sin(t * 0.55 + a.ph) * (a.city ? 10 : 24), s = a.sc;
-      const len = 18 * s, wid = 6.5 * s, ht = 3.2 * s;
-      // Sleek beveled dark Cyberpunk AV fuselage + tinted cockpit + twin VTOL nacelles
-      avO.col([0.075, 0.09, 0.13], 0).obox(x, y, z, cs * len, 0, sn * len, 0, ht, 0, rx * wid, 0, rz * wid, 0);
-      avO.col([0.04, 0.08, 0.14], 0.12).obox(x + cs * len * 0.25, y + ht * 0.9, z + sn * len * 0.25, cs * len * 0.52, 0, sn * len * 0.52, 0, ht * 0.55, 0, rx * wid * 0.72, 0, rz * wid * 0.72, 0);
-      for (const sd of [-1, 1]) {
-        const nx = x - cs * len * 0.22 + rx * wid * 1.18 * sd, nz = z - sn * len * 0.22 + rz * wid * 1.18 * sd;
-        avO.col([0.05, 0.06, 0.09], 0).obox(nx, y - ht * 0.15, nz, cs * len * 0.62, 0, sn * len * 0.62, 0, ht * 0.72, 0, rx * wid * 0.34, 0, rz * wid * 0.34, 0);
-        // Rear crimson thruster port
-        const tx = nx - cs * len * 0.66, tz = nz - sn * len * 0.66;
-        avO.col([1.0, 0.12, 0.08], 2.8).obox(tx, y - ht * 0.15, tz, cs * 1.1 * s, 0, sn * 1.1 * s, 0, ht * 0.45, 0, rx * wid * 0.22, 0, rz * wid * 0.22, 0);
-        // Paired crossed additive thruster wake ribbons
-        const wake = (a.city ? 52 : 95) * s, rw2 = 1.6 * s;
-        const bx = tx - cs * wake, bz = tz - sn * wake;
-        avA.col([1.0, 0.12, 0.08], 2.2, 0.36);
-        avA.v(tx - rx * rw2, y - ht * 0.15, tz - rz * rw2, 0, 1, 0, 0, 0);
-        avA.v(tx + rx * rw2, y - ht * 0.15, tz + rz * rw2, 0, 1, 0, 0, 0);
-        avA.col([1.0, 0.12, 0.08], 1.2, 0);
-        avA.v(bx, y - ht * 0.15, bz, 0, 1, 0, 0, 0);
-        avA.col([1.0, 0.12, 0.08], 2.2, 0.36);
-        avA.v(tx, y - ht * 0.15 - rw2, tz, rx, 0, rz, 0, 0);
-        avA.v(tx, y - ht * 0.15 + rw2, tz, rx, 0, rz, 0, 0);
-        avA.col([1.0, 0.12, 0.08], 1.2, 0);
-        avA.v(bx, y - ht * 0.15, bz, rx, 0, rz, 0, 0);
-        // Twin nose headlights + soft forward beam
-        const hx = x + cs * len * 1.02 + rx * wid * 0.58 * sd, hz = z + sn * len * 1.02 + rz * wid * 0.58 * sd;
-        avO.col(a.head, 2.4).obox(hx, y - ht * 0.1, hz, cs * 1.0 * s, 0, sn * 1.0 * s, 0, ht * 0.32, 0, rx * wid * 0.18, 0, rz * wid * 0.18, 0);
+    const [ex, ey, ez] = cam.eye, t = G.time;
+    for (const [list, most, reach] of [[AV_CITY, 24, 4600], [AV_RING, 14, 1e9]]) { // the nearest of them: never more than 38 in all
+      for (const a of list) { a.end = avAt(a, t, P0); a.d2 = ((P0[0] - ex) ** 2 + (P0[2] - ez) ** 2) / (a.end * a.end + 1e-6); } // (one nearing the end of its lane counts as further and further off, so that its going does not shift the others)
+      list.sort((p, q) => p.d2 - q.d2);
+      const cut = Math.min(reach, Math.sqrt((list[most] || { d2: 1e18 }).d2)); // how far off the first one left out is: they shrink towards that, so none ever blinks in or out
+      for (let i = 0; i < most && i < list.length; i++) {
+        const a = list[i], far = Math.sqrt(a.d2), s = a.sc * a.end * Math.min(1, Math.max(0, (cut - far) / (cut * 0.3)));
+        if (s > 0.03) craft(a, s, t, ex, ey, ez);
       }
-      // Subtle forward headlight cone + pulsing anti-collision belly strobe
-      const fx0 = x + cs * len * 1.02, fz0 = z + sn * len * 1.02, flen = (a.city ? 42 : 68) * s, fw = 7.5 * s;
-      avA.col(a.head, 1.4, 0.11); avA.v(fx0, y, fz0, 0, -1, 0, 0, 0);
-      avA.col(a.head, 0.6, 0);
-      avA.v(fx0 + cs * flen - rx * fw, y - fw * 0.45, fz0 + sn * flen - rz * fw, 0, -1, 0, 0, 0);
-      avA.v(fx0 + cs * flen + rx * fw, y - fw * 0.45, fz0 + sn * flen + rz * fw, 0, -1, 0, 0, 0);
-      if (Math.sin(t * 6.5 + a.ph * 5) > 0.78) avO.col([1, 0.15, 0.25], 2.8).obox(x, y - ht * 1.25, z, cs * 1.2 * s, 0, sn * 1.2 * s, 0, 0.8 * s, 0, rx * 1.2 * s, 0, rz * 1.2 * s, 0);
     }
     G.meshSet(mAvO, avO); G.meshSet(mAvA, avA);
+  }
+  function craft(a, s, t, ex, ey, ez) {
+    const k = 0.2; // seconds ahead and behind, to tell which way it is heading and turning
+    avAt(a, t, P0); avAt(a, t + k, P1); avAt(a, t - k, P2);
+    const [x, y, z] = P0, f = norm([P1[0] - P2[0], P1[1] - P2[1], P1[2] - P2[2]]), side = norm([-f[2], 0, f[0]]);
+    const lean = Math.max(-0.5, Math.min(0.5, (((P1[0] + P2[0] - 2 * x) * side[0] + (P1[2] + P2[2] - 2 * z) * side[2]) / (k * k)) * 0.022)), cl = Math.cos(lean), sl = Math.sin(lean), up0 = cross(side, f);
+    const r = [side[0] * cl - up0[0] * sl, side[1] * cl - up0[1] * sl, side[2] * cl - up0[2] * sl], u = cross(r, f); // it banks into its turns
+    const at = (p, q, w) => [x + (f[0] * p + u[0] * q + r[0] * w) * s, y + (f[1] * p + u[1] * q + r[1] * w) * s, z + (f[2] * p + u[2] * q + r[2] * w) * s];
+    for (const v of WEDGE) {
+      const m = v[6], p = at(v[0], v[1], v[2]);
+      if (m === 0) avO.col(a.hull); else if (m < 3) avO.col(AV_MAT[m][0], AV_MAT[m][1]); else avO.col(a.head, m === 3 ? 2.2 : 0.7);
+      avO.v(p[0], p[1], p[2], f[0] * v[3] + u[0] * v[4] + r[0] * v[5], f[1] * v[3] + u[1] * v[4] + r[1] * v[5], f[2] * v[3] + u[2] * v[4] + r[2] * v[5], 0, 0);
+    }
+    // Light in the air, added to what is behind it: a short trail from each thruster, a faint beam ahead, and the glare of its lamps, red or white by which end you see.
+    const to = norm([ex - x, ey - y, ez - z]), facing = f[0] * to[0] + f[1] * to[1] + f[2] * to[2], wide = norm(cross(f, to)), dist = Math.hypot(ex - x, ey - y, ez - z);
+    const streak = (p, len, w0, w1, col, em) => { // a ribbon turned to face you, fading to nothing along its length
+      const q = [p[0] + f[0] * len, p[1] + f[1] * len, p[2] + f[2] * len], c = (o, w) => [o[0] + wide[0] * w, o[1] + wide[1] * w, o[2] + wide[2] * w], A = c(p, w0), B = c(p, -w0), C = c(q, w1), D = c(q, -w1);
+      const v = (o, e) => { avA.col([col[0] * e, col[1] * e, col[2] * e], em, 0.5); };
+      for (const [o, e, uu] of [[A, 1, 1], [p, 1, 0.5], [q, 0, 0.5], [A, 1, 1], [q, 0, 0.5], [C, 0, 1], [B, 1, 0], [p, 1, 0.5], [q, 0, 0.5], [B, 1, 0], [q, 0, 0.5], [D, 0, 0]]) { v(o, e); avA.v(o[0], o[1], o[2], 0, 1, 0, uu, 0.5); }
+    };
+    const glare = (p, rad, col, em) => {
+      const b = cross(to, wide), q = (i, j) => [p[0] + (wide[0] * i + b[0] * j) * rad, p[1] + (wide[1] * i + b[1] * j) * rad, p[2] + (wide[2] * i + b[2] * j) * rad], A = q(-1, 1), B = q(1, 1), C = q(1, -1), D = q(-1, -1);
+      avA.col(col, em, 0.5).quad(A[0], A[1], A[2], B[0], B[1], B[2], C[0], C[1], C[2], D[0], D[1], D[2], 0, 1, 0);
+    };
+    const red = AV_MAT[2][0], spread = Math.max(4 * s, dist * 0.0032 * Math.min(1, s)); // far off, a lamp is still a point you can see
+    for (const sd of [-11.2, 11.2]) { const p = at(-25.4, 0, sd); streak(p, -52 * s, 1.5 * s, 0.3 * s, red, 1.1); if (facing < 0.15) glare(p, spread, red, 1.1 * Math.min(1, 0.15 - facing + 0.25)); }
+    if (facing > -0.1) for (const sd of [-4, 4]) glare(at(21, -0.4, sd), spread * 1.1, a.head, 1.3 * Math.min(1, facing + 0.25));
+    streak(at(24, -0.8, 0), 60 * s, 2.6 * s, 10 * s, a.head, 0.16);
+    if ((t * 0.9 + a.ph) % 1 < 0.09) glare(at(-6, -3, 0), spread * 1.3, [1, 0.25, 0.3], 1.6); // and an anti-collision strobe under the belly
   }
 
   // ------------------------------------------------------------ vision cones and effects
@@ -1516,14 +1467,24 @@
         seg(0, head, 0.16, [0.8, 0.82, 0.86], 0.3, 0.16 * (1 - age / 0.4) * (f.quiet ? 0.6 : 1));
         if (k < 1) { seg(Math.max(0, head - 30), head, 0.24, [1, 0.74, 0.36], 5, 0.75); seg(Math.max(0, head - 7), head, 0.36, [1, 0.95, 0.8], 8, 1); }
       } else if (f.type === 'blood') A.col([0.62, 0.04, 0.08], 0.15, 0.6 * (1 - u)).blob(f.x, (f.h || 0) + 20, f.y, 2 + u * 7, 2 + u * 7, 5, 2);
-      else if (f.type === 'flash' && f.own && cam.fpOn && fpMuzzle) { const k = f.quiet ? 0.45 : f.big ? 1.3 : 1, B = cam.bas, m = fpMuzzle; glint(m[0], m[1], m[2], 0.75 * k, [1, 0.82, 0.45], 0.85 * (1 - u)); for (const [a, b] of [[0.55, 0], [0, 0.55]]) A.tri(m[0] - (B.u[0] * a + B.r[0] * b) * k, m[1] - (B.u[1] * a + B.r[1] * b) * k, m[2] - (B.u[2] * a + B.r[2] * b) * k, m[0] + (B.u[0] * a + B.r[0] * b) * k, m[1] + (B.u[1] * a + B.r[1] * b) * k, m[2] + (B.u[2] * a + B.r[2] * b) * k, m[0] + B.f[0] * 4.2 * k, m[1] + B.f[1] * 4.2 * k, m[2] + B.f[2] * 4.2 * k, 0, 1, 0); } // her own shot, seen from behind the gun
-      else if (f.type === 'flash') { // fire at the muzzle: a tongue along the barrel and a burst across it
-        const h = f.h === undefined ? 24 : f.h, a = f.ang === undefined ? 0 : f.ang, cx = Math.cos(a), cz = Math.sin(a), k = (f.quiet ? 0.4 : f.big ? 1.5 : 1) * (0.8 + 0.4 * Math.random()), fl = 9 * k * HS, wd = 2.6 * k * HS;
-        A.col([1, 0.8, 0.42], 8, 0.9 * (1 - u));
-        A.tri(f.x - cz * wd * 0.4, h, f.y + cx * wd * 0.4, f.x + cz * wd * 0.4, h, f.y - cx * wd * 0.4, f.x + cx * fl, h, f.y + cz * fl, 0, 1, 0);
-        A.tri(f.x, h - wd * 0.4, f.y, f.x, h + wd * 0.4, f.y, f.x + cx * fl, h, f.y + cz * fl, -cz, 0, cx);
-        for (let i = 0; i < 4; i++) { const g = (i / 4) * Math.PI + a * 3, oy = Math.sin(g) * wd, os = Math.cos(g) * wd; A.tri(f.x, h, f.y, f.x + cx * 1.5 - cz * os * 0.2, h + oy * 0.2, f.y + cz * 1.5 + cx * os * 0.2, f.x + cx * 2.2 - cz * os, h + oy, f.y + cz * 2.2 + cx * os, cx, 0, cz); A.tri(f.x, h, f.y, f.x + cx * 1.5 + cz * os * 0.2, h - oy * 0.2, f.y + cz * 1.5 - cx * os * 0.2, f.x + cx * 2.2 + cz * os, h - oy, f.y + cz * 2.2 - cx * os, cx, 0, cz); }
-        glint(f.x + cx * 1.5, h, f.y + cz * 1.5, 1.6 * k * HS, [1, 0.9, 0.7], 0.8 * (1 - u));
+      else if (f.type === 'flash') {
+        // Taper a short jet of hot gas along the barrel using the existing
+        // additive sprite batch. Anchor the near view to the animated muzzle.
+        const fp = f.own && cam.fpOn && fpMuzzle, a = f.ang || 0;
+        const x = fp ? fp[0] : f.x, y = fp ? fp[1] : (f.h ?? 24), z = fp ? fp[2] : f.y;
+        const dir = fp ? cam.bas.f : [Math.cos(a), 0, Math.sin(a)];
+        const k = (fp ? 0.46 : HS) * (f.quiet ? 0.42 : f.big ? 1.45 : 1);
+        const fade = (1-u)*(1-u), reach = k*(0.76+0.45*u);
+        for (let i=0; i<5; i++) {
+          const d = (0.55 + i*1.36)*reach;
+          glint(x+dir[0]*d, y+dir[1]*d, z+dir[2]*d, (1.15-i*0.17)*k,
+            [1,0.66-i*0.115,0.18-i*0.044], fade*(0.59-i*0.086));
+        }
+        for (const side of [-1,1]) {
+          const d = 2.2*reach, h = side*1.08*k;
+          glint(x+dir[0]*d-dir[2]*h, y+dir[1]*d+h, z+dir[2]*d+dir[0]*h,
+            0.54*k, [1,0.26,0.035], fade*0.36);
+        }
       } else if (f.type === 'spark') glint(f.x, f.h, f.y, (1.2 + u * 1.8) * HS, [1, 0.8, 0.4], 1 - u);
       else if (f.type === 'puff') { const r = f.r * HS * (1 + u * 3.2); mist(f.x + f.vx * f.t * (1 - 0.5 * u), f.h + f.t * 7, f.y + f.vy * f.t * (1 - 0.5 * u), r, f.col, 0.3 * (1 - u) * Math.min(1, u * 9)); }
       else if (f.type === 'bit') { // a chip or a drop: thrown, falling, then lying where it lands until it is gone
@@ -1607,8 +1568,16 @@
       if (u < 0.4) A.col([0.7,0.9,1],1,0.5-u).tube(x,0.74,z,x+0.4,0.85+Math.sin(u*7.8)*1.1,z,0.12,0.03,4);
     }
     for (const k of G.coins) {
-      const u = Math.min(1, k.t / k.dur), x = k.x0 + (k.x1 - k.x0) * u, z = k.y0 + (k.y1 - k.y0) * u, h = (k.h0 || 18) * (1 - u) + Math.sin(u * Math.PI) * 30 + 0.5;
+      const [x, h, z] = G.coinPoint(k, Math.min(1, k.t / k.dur));
       O.col(BRASS, 0.8).box(x - 1, h, z - 1, x + 1, h + 0.5, z + 1);
+    }
+    if (G.coinPreview) { // Q held: the flight the coin would take, where it would land, and how far the ring of it would carry
+      // (Drawn from the throwing hand, a little to the right: seen from straight behind, an arc is only a line going up.)
+      const k = G.coinPreview, at = u => G.coinPoint(k, u);
+      A.col([1, 0.82, 0.3], 1.6, 0.75);
+      for (let i = 1; i < 24; i += 2) { const a = at(i / 24), b = at((i + 1) / 24); A.tube(a[0], a[1], a[2], b[0], b[1], b[2], 0.22, 0.22, 4); }
+      D.col([1, 0.82, 0.3], 1.6, 0.8); ringD(k.x1, 0.8, k.y1, 2.2, 0.35, 12);
+      D.col([0.05, 0.78, 1], 1.8, 0.34 + 0.08 * Math.sin(G.time * 5)); ringD(k.x1, 0.85, k.y1, 200, 1.1, 64);
     }
   }
 
@@ -1668,8 +1637,6 @@
     skyTraffic();
     G.meshSet(mO, O); G.meshSet(mD, D); G.meshSet(mA, A); G.meshSet(mL, Lb);
     const solids = mirror => {
-      drawSkyline(fog);
-      G.glFog(fog * 0.27); G.draw(mAvO); G.glFog(fog);
       G.glGrime(1);
       for (const c of ground) if (c.props && vis(c)) G.draw(c.props);
       for (const c of ground) if (c.inst && vis(c)) G.Props.draw(c.inst, ex, ez, fx, fz, mirror); // the scanned props standing in each chunk
@@ -1680,6 +1647,7 @@
       for (const r of G.roofs) if (!r.open) { G.draw(r.tiles, G.roofTex); G.draw(r.trim); }
       G.glGrime(0);
       G.draw(mO);
+      G.glAir(THIN); G.draw(G.skyline, G.skyline.tex); G.draw(mAvO); G.glAir(0); // the towers beyond the map and the traffic: after the city, which hides most of them
       for (const d of carDraws) { if (d.cab) G.glCab(d.cab); G.drawAt(d.mesh, d.model, d.paint, d.tex); if (d.cab) G.glCab(null); }
       if (fpChar) { const h = fpChar.ch; h.st = mirror ? fpChar.full : fpSt; h.hair = mirror ? fpChar.hair : null; h.acc = mirror ? fpChar.acc : null; h.lod = mirror ? 0 : 2; } // seen through her own eyes she has no head; her reflection does
       PE.draw(chars, mirror);
@@ -1689,16 +1657,17 @@
     G.glPass('main', cam.eye, cam.at, fov, lights, fog, G.time);
     G.glWet(1);
     for (const c of ground) if (vis(c)) G.draw(c.ground, c.tex);
+    G.draw(G.sea);
     G.glWet(0);
     solids();
     G.glBlend(true);
     G.glDecal(true); G.draw(mD); G.glDecal(false);
     for (const c of ground) if (c.glow && vis(c)) G.draw(c.glow);
-    G.glFog(fog * 0.27); G.draw(mAvA); G.glFog(fog);
     G.draw(mA);
     G.glAdd(true); // light in the air: the glow round each neon sign, and dust motes
     for (const c of ground) if (c.halo && vis(c)) G.draw(c.halo, G.haloTex);
     G.draw(mL, G.haloTex);
+    G.glAir(THIN); G.draw(mAvA, G.haloTex); G.glAir(0); // their trails and lamps
     G.draw(HOLO.mesh, HOLO.tex); // holograms over the roofs
     G.glAdd(false);
     G.glBlend(false);

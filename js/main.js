@@ -5,8 +5,7 @@
   const keys = new Set();
   let jumpQ = false; // Space was pressed since the last frame
   let crouch = false; // C toggles crouching
-  const mouse = { x: G.VW / 2, y: G.VH / 2, down: false };
-  let mouseActive = false; // only edge-turn in noLock mode after pointer moves inside canvas during play
+  const mouse = { down: false, drag: false }; // down: the attack button is held; drag: a button went down on the view while the mouse was not captured
   const OVERLAYS = ['title', 'shop', 'dead', 'end'];
   const show = id => OVERLAYS.forEach(o => $(o).classList.toggle('hidden', o !== id));
   G.state = 'title'; // title | play | pause | shop | dead | end
@@ -44,27 +43,84 @@
   refreshSlots();
   const snapCamera = () => G.camSnap();
 
-  // The mouse turns the camera while it is captured (pointer lock). Where that is refused, moving the pointer
-  // towards the left or right edge turns instead, and the arrow keys always work.
+  // The mouse turns the camera while it is captured (pointer lock). A browser can refuse to capture it: for a moment (for a
+  // second or so after Escape, or when nothing was clicked) or always (some embedded views never allow it). So no refusal is
+  // taken as final: every click on the view asks again. Until it is captured, holding a mouse button down and moving turns
+  // the camera, and the arrow keys always do.
+  const canLock = typeof cv.requestPointerLock === 'function', COOL = 1300; // COOL: how long after Escape browsers go on refusing (Chrome: 1.25 s)
   const locked = () => document.pointerLockElement === cv;
-  let noLock = !cv.requestPointerLock, everLocked = false;
-  function grab() {
-    if (noLock || locked()) return;
-    try { const r = cv.requestPointerLock(); if (r && r.catch) r.catch(() => { if (!everLocked) noLock = true; }); } catch (e) { noLock = true; }
+  let raw = true;       // ask for the mouse's own movement, without the system's acceleration, until a browser says it cannot give that
+  let refused = false;  // a click on the view asked and was turned down when there was nothing to wait for: clicks now act on the world as well as asking
+  let asked = null;     // the request that is out: whether a click on the view made it, and when
+  let lockAt = -1e9, freeAt = -1e9, escAt = -1e9; // when it was captured; when we let it go ourselves; when Escape or the browser took it away
+  let again = 0;        // the timer that asks once more when a wait is over
+  let escDown = -1e9, owed = false; // when Escape last went down and has not come up; and whether the mouse is to be asked for when it does
+  function grab(byClick) {
+    if (!canLock || locked()) return;
+    // Not while Escape is down. A browser lets go of the mouse for Escape after the page has had the key, so a capture made
+    // in answer to that press (to resume, or on shutting the map) is undone by the same press, and that looks like a pause.
+    if (!byClick && performance.now() - escDown < 3000) { owed = true; return; }
+    owed = false;
+    asked = { byClick: !!byClick, t: performance.now() };
+    const ask = opts => {
+      let r;
+      try { r = opts ? cv.requestPointerLock(opts) : cv.requestPointerLock(); } catch (e) { return opts ? ask(null) : denied(); }
+      if (r && r.then) r.then(null, e => { if (opts && e && e.name === 'NotSupportedError') { raw = false; ask(null); } else denied(); });
+    };
+    ask(raw ? { unadjustedMovement: true } : null);
   }
-  const release = () => { if (locked()) document.exitPointerLock(); };
-  document.addEventListener('pointerlockerror', () => { if (!everLocked) noLock = true; });
+  function denied() { // (a browser may say so twice, once by the promise and once by the event)
+    const q = asked; asked = null;
+    if (locked() || !q) return;
+    const wait = escAt + COOL - performance.now();
+    clearTimeout(again);
+    if (wait > 0) again = setTimeout(() => { if (G.state === 'play' && !reading()) grab(); }, wait + 80); // only made to wait: ask again when that is over (a click's leave to ask lasts some seconds)
+    else if (q.byClick) refused = true;
+  }
+  const release = () => { clearTimeout(again); if (locked()) { freeAt = performance.now(); document.exitPointerLock(); } };
+  document.addEventListener('pointerlockerror', denied);
   document.addEventListener('pointerlockchange', () => {
-    if (locked()) everLocked = true;
-    else { clearInput(); if (G.state === 'play') { openPage(null); G.state = 'pause'; } }
+    const now = performance.now();
+    if (locked()) {
+      lockAt = now; refused = false; asked = null; mouse.drag = false; clearTimeout(again);
+      if (G.state !== 'play' || reading()) release(); // it came too late: a menu has opened since it was asked for, and a menu needs the pointer
+      return;
+    }
+    const ours = now - freeAt < 500; freeAt = -1e9;
+    clearInput();
+    if (ours) return;       // let go on purpose, for a menu: whoever did that has set the game's state
+    escAt = now;            // Escape, or the browser took it back (another window, a dialog): that pauses
+    if (G.state === 'play') { openPage(null); G.state = 'pause'; }
   });
-  function clearInput() { keys.clear(); mouse.down = false; mouse.x = G.VW / 2; mouse.y = G.VH / 2; mouseActive = false; G.aiming = false; jumpQ = false; }
-  function resume() { show(null); clearInput(); G.state = 'play'; grab(); }
+  let coinAt = null; // when Q went down with a coin to throw: held a moment, the throw is shown before it is made
+  function clearInput() { keys.clear(); mouse.down = mouse.drag = false; G.aiming = false; jumpQ = false; coinAt = null; G.coinPreview = null; }
+  function resume(byClick) { show(null); clearInput(); G.state = 'play'; grab(byClick === true); }
+  function pause() { clearInput(); G.state = 'pause'; release(); } // the pointer is given back at once, for whatever is clicked next
   function reading() { return G.showMap || G.showLog; }
-  function openPage(page) {
+  function turnTo(page) { openPage(page); if (!page && G.state === 'play') grab(); } // open the map or journal, or shut them and take the mouse back in the same key press
+  function openPage(page) { // the map or the journal; null closes them. (To take the mouse back afterwards, call grab(): this is also used on the way to a pause.)
     clearInput();
     G.showMap = page === 'map';
     G.showLog = page === 'log';
+    if (page) release();
+  }
+
+  // How far the camera turns for a given movement of the mouse: [ and ] change it, and it is remembered between visits.
+  const SENS = 'tsubaki-mouse';
+  G.mouseSens = 1;
+  try { const v = parseFloat(localStorage.getItem(SENS)); if (v >= 0.2 && v <= 4) G.mouseSens = v; } catch (e) { /* no storage here: it starts at 1 each time */ }
+  function sensitivity(step) {
+    G.mouseSens = Math.round(Math.max(0.2, Math.min(4, G.mouseSens + step * 0.1)) * 10) / 10;
+    try { localStorage.setItem(SENS, String(G.mouseSens)); } catch (e) { /* kept for this visit only */ }
+    const text = 'Mouse sensitivity  ' + G.mouseSens.toFixed(1) + '×', old = G.messages.find(m => m.sens);
+    if (old) { old.text = text; old.t = 2; } else { G.msg(text, 2); G.messages[0].sens = true; } // one line that counts up and down, not a line a press
+  }
+  // One movement of the mouse, as the camera takes it. No single movement turns it more than 120 units' worth (about 18°):
+  // some systems report one enormous jump as the pointer is captured or wraps round, which used to spin the view half way round.
+  const SPIKE = 120;
+  function look(dx, dy) {
+    const k = G.mouseSens;
+    G.look(Math.max(-SPIKE, Math.min(SPIKE, dx * k)), Math.max(-SPIKE, Math.min(SPIKE, dy * k)));
   }
   function start() {
     const old = G.readSlot(G.slot);
@@ -146,6 +202,7 @@
   const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'];
 
   window.addEventListener('keydown', e => {
+    if (e.code === 'Escape') escDown = performance.now(); // (see grab(); a key held down says so again and again)
     if (G.state === 'title' || G.state === 'end') {
       if (G.state === 'title' && e.code === 'Enter' && !e.repeat && e.target === document.body)
         ($('contBtn').hidden ? $('startBtn') : $('contBtn')).click();
@@ -162,11 +219,16 @@
       return;
     }
     if (GAME_KEYS.includes(e.code) || e.code === 'Backspace') e.preventDefault();
+    if (e.code === 'BracketLeft' || e.code === 'BracketRight') return sensitivity(e.code === 'BracketRight' ? 1 : -1); // (held down, it keeps going)
     if (e.repeat) return;
     if (e.code === 'KeyN') return G.audio.toggleMute();
     if (e.code === 'KeyP' || e.code === 'Escape') {
-      if (reading()) openPage(null);
-      else if (G.state === 'play') { clearInput(); G.state = 'pause'; }
+      if (e.code === 'Escape') {
+        if (performance.now() - escAt < 120) return; // the press that took the mouse back has paused the game already: it must not go on to resume it
+        if (locked()) escAt = performance.now();     // (a browser that hands the key over before it lets go will still refuse to capture for a moment)
+      }
+      if (reading()) turnTo(null);
+      else if (G.state === 'play') pause();
       else resume();
       return;
     }
@@ -174,8 +236,8 @@
       G.state = 'title'; release(); refreshSlots(); show('title'); $('contBtn').focus(); return;
     }
     if (G.state !== 'play') return;
-    if (e.code === 'KeyM') return openPage(G.showMap ? null : 'map');
-    if (e.code === 'KeyJ') return openPage(G.showLog ? null : 'log');
+    if (e.code === 'KeyM') return turnTo(G.showMap ? null : 'map');
+    if (e.code === 'KeyJ') return turnTo(G.showLog ? null : 'log');
     if (reading()) return;
     keys.add(e.code);
     switch (e.code) {
@@ -184,7 +246,7 @@
       case 'Tab': { const n = G.contracts.length; for (let i = 1; i <= n; i++) { const k = (G.tracked + i) % n; if (!G.contracts[k].done) { G.tracked = k; break; } } break; }
       case 'KeyE': G.actInteract(); break;
       case 'KeyF': G.actDrag(); break;
-      case 'KeyQ': { const a = G.aimPoint(); G.actCoin(a.x, a.y); break; }
+      case 'KeyQ': if (G.canThrow()) coinAt = performance.now(); else { const a = G.aimPoint(); G.actCoin(a.x, a.y); } break; // a coin leaves the hand when the key is let go (see below); with none left this says so, or whistles
       case 'KeyR': G.actReload(); break;
       case 'Space': jumpQ = true; break;
       case 'KeyV': G.actMelee(); break;
@@ -198,31 +260,41 @@
       }
     }
   });
-  window.addEventListener('keyup', e => keys.delete(e.code));
-  window.addEventListener('blur', () => { clearInput(); if (G.state === 'play') { openPage(null); G.state = 'pause'; } });
-
-  function setMouse(e) {
-    const r = cv.getBoundingClientRect();
-    mouse.x = ((e.clientX - r.left) / r.width) * G.VW; mouse.y = ((e.clientY - r.top) / r.height) * G.VH;
-    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-  }
-  document.addEventListener('mousemove', e => {
-    if (!locked()) {
-      const inside = setMouse(e);
-      if (G.state === 'play' && !reading()) mouseActive = inside;
-    } else if (G.state === 'play' && !reading()) G.look(e.movementX, e.movementY);
+  window.addEventListener('keyup', e => {
+    keys.delete(e.code);
+    if (e.code === 'Escape') { escDown = -1e9; if (owed && G.state === 'play' && !reading()) grab(); owed = false; }
+    if (e.code === 'KeyQ' && coinAt !== null) {
+      coinAt = null;
+      if (G.state === 'play' && !reading() && G.canThrow()) {
+        const a = G.aimPoint();
+        G.actCoin(a.x, a.y, G.coinPreview);
+      }
+      G.coinPreview = null;
+    }
   });
-  cv.addEventListener('mouseleave', () => { mouseActive = false; });
+  window.addEventListener('blur', () => { escDown = -1e9; owed = false; if (G.state === 'play') { openPage(null); pause(); } else clearInput(); });
+
+  document.addEventListener('mousemove', e => {
+    if (G.state !== 'play' || reading()) return;
+    const dx = e.movementX || 0, dy = e.movementY || 0;
+    if (locked()) {
+      if (performance.now() - lockAt < 60 && Math.hypot(dx, dy) > 40) return; // the jump some systems report in the instant the pointer is captured
+      look(dx, dy);
+    } else if (mouse.drag && e.buttons) look(dx, dy); // not captured: dragging turns the camera, and a mouse left alone turns nothing
+    else mouse.drag = false;
+  });
   cv.addEventListener('mousedown', e => {
     G.audio.start();
-    if (G.state === 'pause') return resume();
+    if (G.state === 'pause') return resume(true);
     if (G.state !== 'play' || reading()) return;
-    if (!locked() && !noLock) return grab(); // the first click only captures the mouse
-    if (!locked()) setMouse(e);
+    if (!locked()) {
+      mouse.drag = true;
+      if (canLock) { grab(true); if (!refused) return; } // a click asks for the mouse, every time; unless that has been turned down, it does only that
+    }
     if (e.button === 0) { const a = ahead(); mouse.down = true; G.actAttack(a.x, a.y, true); }
     else if (e.button === 2) G.aiming = true; // hold to aim down the sights
   });
-  window.addEventListener('mouseup', e => { if (e.button === 2) G.aiming = false; else mouse.down = false; });
+  window.addEventListener('mouseup', e => { if (e.button === 2) G.aiming = false; else mouse.down = false; if (!e.buttons) mouse.drag = false; });
   cv.addEventListener('wheel', e => { e.preventDefault(); if (G.state === 'play' && !reading()) G.actSwitch(e.deltaY > 0 ? 'next' : 'prev'); }, { passive: false });
   cv.addEventListener('contextmenu', e => e.preventDefault());
   $('startBtn').addEventListener('click', start);
@@ -233,23 +305,25 @@
   $('deadBtn').addEventListener('click', () => { G.respawn(); snapCamera(); resume(); });
 
   // ------------------------------------------------------------ loop
-  const down = (...c) => c.some(k => keys.has(k));
+  const down = (...c) => c.some(k => keys.has(k)), stage = $('stage');
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    G.mouseFree = !locked() && !noLock;
+    const free = G.state === 'play' && !reading() && !locked(), cursor = locked() ? 'locked' : free ? 'free' : '';
+    G.mouseFree = free ? (canLock && !refused ? 'lock' : 'drag') : ''; // what the hint at the foot of the screen should offer (hud.js)
+    if (stage.dataset.mouse !== cursor) stage.dataset.mouse = cursor;  // and which pointer the page shows (index.html)
     if (G.state === 'play' && !reading()) {
       const turn = (down('ArrowRight') ? 1 : 0) - (down('ArrowLeft') ? 1 : 0), tilt = (down('ArrowDown') ? 1 : 0) - (down('ArrowUp') ? 1 : 0);
       if (turn || tilt) G.look(turn * 850 * dt, tilt * 500 * dt);
-      if (noLock && mouseActive && !G.showMap) { const nx = (mouse.x / G.VW) * 2 - 1; if (Math.abs(nx) > 0.72) G.look(Math.sign(nx) * (Math.abs(nx) - 0.72) * 1400 * dt, 0); }
       // on foot W is "away from the camera"; in a car W is the accelerator and A/D steer
       const run = down('ShiftLeft', 'ShiftRight');
       if (run || G.player.car) crouch = false; // running, or getting into a car, stands you up
       const f = (down('KeyW') ? 1 : 0) - (down('KeyS') ? 1 : 0), s = (down('KeyD') ? 1 : 0) - (down('KeyA') ? 1 : 0), cy = Math.cos(G.cam.yaw), sy = Math.sin(G.cam.yaw), a = ahead();
       G.updateWorld(dt, {
         mx: G.player.car ? s : cy * f - sy * s, my: G.player.car ? -f : sy * f + cy * s,
-        sneak: crouch, run, drop: run, brake: down('Space'), jump: jumpQ, climb: down('Space'), fire: mouse.down && !G.showMap, aimX: a.x, aimY: a.y,
+        sneak: crouch, run, drop: run, brake: down('Space'), jump: jumpQ, climb: down('Space'), fire: mouse.down && !G.showMap, aimX: a.x, aimY: a.y, hold: down('KeyF'),
       });
+      { const q = coinAt !== null && now - coinAt > 180 && G.canThrow() ? G.aimPoint() : null; G.coinPreview = q ? G.coinPath(q.x, q.y) : null; } // Q held: where the coin would go
       jumpQ = false;
     }
     G.render((G.state === 'play' && !reading()) || G.state === 'dead' ? dt : 0);

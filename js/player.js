@@ -37,11 +37,11 @@
   };
 
   G.msg = (text, dur = 3.5) => { G.messages.unshift({ text, t: dur }); if (G.messages.length > 3) G.messages.pop(); };
-  const floatText = (x, y, text, col = '#e8c35a') => G.fx.push({ type: 'text', x, y, text, col, t: 0, dur: 1.4 });
+  const floatText = (x, y, text, col = '#e8c35a', feedback = false) => G.fx.push({ type: 'text', x, y, text, col, feedback, t: 0, dur: 1.4 });
 
   G.resetWorld = function () {
     const s = G.pois.safehouse;
-    G.time = 0; G.fx = []; G.marks = []; G.coins = []; G.messages = []; G.banner = null; G.heat = 0;
+    G.time = 0; G.fx = []; G.marks = []; G.coins = []; G.coinPreview = null; G.messages = []; G.banner = null; G.heat = 0;
     G.police = { target: { x: s.x, y: s.y }, unseenT: 0, spawnT: 0 };
     G.stats = { time: 0, alerts: 0, bodies: 0, kills: 0, shots: 0, cops: 0, civs: 0, deaths: 0, earned: 0, maxHeat: 0 };
     G.player = {
@@ -131,7 +131,54 @@
       G.bleed(n.x, n.y, 21 * G.HS, Math.cos(ca), Math.sin(ca), 1.6); G.sfx.cut(); p.bloodAt = G.time;
     }
   }
-  G.actMelee = function () { const p = G.player; if (!p.dead && !p.car && !p.climb && !p.leap && p.cd <= 0) swing(G.WEAPONS[p.own.odachi && p.cur === 'odachi' ? 'odachi' : 'katana']); };
+  // ---------------------------------------------------------------- takedowns
+  // Someone you could take by hand, silently: a guard, a policeman or a target within arm's reach and in front of you, who is
+  // not already fighting or running; and you are behind them, or crouched unseen in a bush or the dark at their side. (Anyone
+  // knocked off their feet by a spell is as helpless.)
+  const REACH = 34;
+  G.stealthTarget = function () {
+    const p = G.player;
+    if (p.dead || p.car || p.climb || p.leap || p.swim || p.air || p.drag || (p.z || 0) > 12) return null;
+    let best = null, bd = REACH;
+    for (const n of G.npcs) {
+      if (n.dead || n.kind === 'civ' || n.state === 'alert' || n.state === 'flee') continue;
+      const d = dist(n, p);
+      if (d > bd) continue;
+      const toN = Math.atan2(n.y - p.y, n.x - p.x), round = Math.abs(G.angDiff(toN + Math.PI, n.ang)); // how far round from the way they face you are standing: π is square behind them
+      const behind = round > 1.75, beside = round > G.FOV && p.sneak && (p.inBush || p.light < 0.12) && !n.seen;
+      if (!(behind || beside || n.stunT > 0)) continue;
+      if (d > 12 && Math.abs(G.angDiff(toN, p.ang)) > 1.2) continue;
+      if (!G.los(p.x, p.y, n.x, n.y) || G.carHides(p.x, p.y, 8, n.x, n.y, 8)) continue;
+      bd = d; best = n;
+    }
+    return best;
+  };
+  G.canChoke = n => n.kind !== 'target' && !n.mark; // a contract's target, or a marked man, has to die
+  // Take them: with the blade (they die), or with an arm round the throat (they sleep, and nobody has been killed). Either
+  // way there is no sound to bring anyone, and it can only be seen from close by: closer still in the dark.
+  function takedown(n, lethal) {
+    const p = G.player, a = Math.atan2(n.y - p.y, n.x - p.x), d = dist(n, p), reach = G.lightAt(n.x, n.y) > 0.1 ? 140 : 75;
+    const k = Math.max(0, Math.min(8, d - 14)), sx = p.x + Math.cos(a) * k, sy = p.y + Math.sin(a) * k; // a step in, to reach them
+    if (G.free(sx, sy, p.r)) { p.x = sx; p.y = sy; }
+    p.cd = lethal ? 0.55 : 0.7; p.took = { n, t: G.time };
+    if (lethal) {
+      p.swingAt = G.time; p.swingN = (p.swingN || 0) + 1; p.swingId = 'katana'; p.swingT = 0.18; p.swingAng = a; p.swingArc = 0.6; p.swingR = REACH; // the blade is out for the cut, whatever she was carrying
+      G.kill(n, { reach, soft: true }); G.sfx.cut(); G.kick(0.035);
+      G.bleed(n.x, n.y, 21 * G.HS, Math.cos(a + 1.2), Math.sin(a + 1.2), 0.9); p.bloodAt = G.time;
+      floatText(n.x, n.y, '無音  SILENT KILL', '#ff2a4b', true);
+    } else {
+      G.kill(n, { ko: true, reach, soft: true }); G.sfx.drag(); G.kick(0.015);
+      floatText(n.x, n.y, '絞  CHOKED OUT', '#00f0ff', true);
+    }
+    n.bodyAng = a + (n.seed % 2 < 1 ? 1.3 : -1.3); // they go down to one side: straight back would be into her arms, and through her eyes
+  }
+  G.actMelee = function () {
+    const p = G.player;
+    if (p.dead || p.car || p.climb || p.leap || p.cd > 0) return;
+    const n = !airTarget() && G.stealthTarget();
+    if (n) return takedown(n, true);
+    swing(G.WEAPONS[p.own.odachi && p.cur === 'odachi' ? 'odachi' : 'katana']);
+  };
 
   G.actAttack = function (wx, wy, first) {
     const p = G.player, id = p.cur, w = G.WEAPONS[id];
@@ -141,28 +188,41 @@
     if (!w.auto && !first) return;
     if (p.mag[id] <= 0) { if (first) { if (p.ammo[id] > 0) G.actReload(); else { G.sfx.empty(); G.msg('Out of ammunition.', 1.2); } } return; }
     p.mag[id]--; p.cd = w.cd; G.stats.shots++;
-    const quiet = !!p.sil[id], base = Math.atan2(wy - p.y, wx - p.x), h0 = p.z + 24 * G.HS, spread = w.spread * (G.aiming ? 0.4 : 1) * (p.moving ? 1.35 : 1);
+    const quiet = !!p.sil[id], base = Math.atan2(wy - p.y, wx - p.x), spread = w.spread * (G.aiming ? 0.4 : 1) * (p.moving ? 1.35 : 1);
     quiet ? G.sfx.shot() : G.sfx.loudShot();
+    // One ray for cover, hit height and tracer. Ignore animation bob when
+    // testing the head band so the same pitch at rest gives the same hit.
+    const fpv = G.cam?.fpOn, crouched = p.sneak && !p.air;
+    const h0 = p.z + (crouched ? 16 + 9 * (p.peek || 0) : 24) * G.HS;
+    const tilt = fpv ? Math.tan(G.cam.pitch || 0) : 0;
+    let called = false;
     for (let i = 0; i < (w.pellets || 1); i++) {
       const ang = base + (Math.random() - 0.5) * 2 * spread, cx = Math.cos(ang), cy = Math.sin(ang);
-      let hit = null, far = w.range;
-      for (const n of G.npcs) { // the nearest person on the line of fire that the bullet can actually reach
+      let hit = null, far = w.range, h1 = h0, head = false;
+      for (const n of G.npcs) {
         if (n.dead) continue;
-        const t = (n.x - p.x) * cx + (n.y - p.y) * cy;
-        if (t > 0 && t < far && Math.abs((n.x - p.x) * cy - (n.y - p.y) * cx) < 11 && G.los3(p.x, p.y, h0, n.x, n.y, 20 * G.HS)) { far = t; hit = n; }
+        const dx = n.x - p.x, dy = n.y - p.y, t = dx * cx + dy * cy;
+        if (t <= 0 || t >= far || Math.abs(dx * cy - dy * cx) >= 11) continue;
+        const at = fpv ? h0 - tilt * t : 20 * G.HS;
+        if (at < 0 || at > 29 * G.HS) continue;
+        const x = p.x + t * cx, y = p.y + t * cy;
+        if (!G.los3(p.x, p.y, h0, x, y, at) || G.carHides(p.x, p.y, h0, x, y, at)) continue;
+        far = t; hit = n; h1 = at; head = fpv && at >= 21 * G.HS;
       }
-      if (!hit) far = G.rayDist3(p.x, p.y, h0, ang, w.range);
-      let h1 = hit ? 20 * G.HS : h0, wall = !hit && far < w.range, lamp = null;
-      if (!hit && G.cam.fpOn) { // seen through her eyes, a round that hits nobody follows the line of sight up or down: over a wall, into the street, or up into a lamp
-        const tp = Math.tan(Math.max(-1.2, Math.min(1.2, G.cam.pitch)));
-        far = G.rayDistS(p.x, p.y, h0, ang, -tp, w.range); h1 = h0 - tp * far; wall = far < w.range;
+      let wall = false, lamp = null;
+      if (!hit && !fpv) {
+        far = G.rayDist3(p.x, p.y, h0, ang, w.range); wall = far < w.range;
+      }
+      if (!hit && fpv) {
+        far = G.rayDistS(p.x, p.y, h0, ang, -tilt, w.range); h1 = h0 - tilt * far; wall = far < w.range;
         if (h1 <= 0.5) { h1 = 0.5; wall = false; }
-        const L = G.lampHit(p.x, p.y, h0, cx, cy, -tp, far);
+        const L = G.lampHit(p.x, p.y, h0, cx, cy, -tilt, far);
         if (L) { far = L.t; h1 = L.h; wall = false; lamp = L.lamp; }
       }
       const ex = p.x + cx * far, ey = p.y + cy * far;
-      G.bullet(p.x + cx * 15 * G.HS, p.y + cy * 15 * G.HS, h0, ex, ey, h1, { quiet, hit: !!hit, wall, lamp, amount: w.dmg > 60 ? 1.5 : 0.8, floor: hit ? 0 : p.z > 20 ? p.z : 0 });
-      if (hit) G.damage(hit, w.dmg);
+      G.bullet(p.x + cx * 15 * G.HS, p.y + cy * 15 * G.HS, h0, ex, ey, h1, { quiet, hit: !!hit, wall, lamp, amount: head || w.dmg > 60 ? 1.5 : 0.8, floor: hit ? 0 : p.z > 20 ? p.z : 0 });
+      if (hit) G.damage(hit, w.dmg * (head ? 2.2 : 1));
+      if (head && !called) { called = true; floatText(hit.x, hit.y, 'HEADSHOT', '#ff2a4b', true); G.sfx.ping(1.25); }
     }
     { // the spent case: thrown out to the right, it bounces once and stays where it comes to rest
       const shell = id === 'shotgun', vx = -Math.sin(base) * 38 + (Math.random() - 0.5) * 18, vy = Math.cos(base) * 38 + (Math.random() - 0.5) * 18, vh = 62 + Math.random() * 34, fpv = G.cam && G.cam.fpOn, x = p.x + Math.cos(base) * (fpv ? 13 : 8) - Math.sin(base) * (fpv ? 3 : 0), y = p.y + Math.sin(base) * (fpv ? 13 : 8) + Math.cos(base) * (fpv ? 3 : 0), h = h0 - (fpv ? 4 : 1) - p.z;
@@ -199,7 +259,12 @@
     p.hp -= dmg; p.hurtT = 0.5; p.lastHurt = G.time; G.sfx.hurt();
     G.fx.push({ type: 'blood', x: p.x, y: p.y, h: p.z, t: 0, dur: 0.4 });
     if (p.hp <= 0 && G.rebirth()) return; // the phoenix tattoo
-    if (p.hp <= 0) { p.hp = 0; p.dead = true; p.drag = null; p.climb = null; p.leap = null; p.z = 0; if (p.car) { p.car.mode = 'parked'; p.car.speed = 0; p.car = null; } G.playerDied(); }
+    if (p.hp <= 0) {
+      p.hp = 0; p.dead = true;
+      for (const n of G.npcs) n.tagged = false;
+      p.tagging = p.took = G.coinPreview = null;
+      p.peek = G.focusT = 0;
+      p.drag = null; p.climb = null; p.leap = null; p.z = 0; if (p.car) { p.car.mode = 'parked'; p.car.speed = 0; p.car = null; } G.playerDied(); }
   };
 
   G.contractDone = function (site) {
@@ -225,6 +290,11 @@
   G.prompt = function () { // what would E do right now?
     const p = G.player;
     if (p.climb) return 'W / Space  climb   ·   S  down   ·   Shift  let go';
+    if (p.drag) return '[F] drop body';
+    if (recentBody(p)) return '[F] drag body';
+    const prey = G.stealthTarget(); // (first: the chance does not last)
+    if (prey) return G.canChoke(prey) ? '[V] silent kill  ·  [F] choke out' : '[V] silent kill';
+    if (nearBody(p)) return '[F] drag body';
     const job = G.questPrompt();
     if (job) return job;
     if (G.nearInk()) return 'E  tattoo parlour 彫';
@@ -256,13 +326,33 @@
     const c = G.nearestCar(p.x, p.y, 48);
     if (c) { p.drag = null; G.enterCar(c); }
   };
-  G.actCoin = function (wx, wy) {
+  // The flight of a coin thrown towards (wx, wy): from the hand to where it will ring on the ground. (Shown before the throw while Q is held: render.js.)
+  G.coinPath = function (wx, wy) {
+    const p = G.player, ang = Math.atan2(wy - p.y, wx - p.x), d = Math.max(0, Math.min(Math.hypot(wx - p.x, wy - p.y), 280, G.rayDist(p.x, p.y, ang, 280) - 8));
+    const hand = 7 * G.HS;
+    return { h0: p.z + 18 * G.HS, x0: p.x - Math.sin(ang)*hand, y0: p.y + Math.cos(ang)*hand, x1: p.x + Math.cos(ang) * d, y1: p.y + Math.sin(ang) * d };
+  };
+  G.coinPoint = (k, u) => [
+    k.x0 + (k.x1 - k.x0) * u,
+    0.5 + k.h0 * (1 - u) + 120 * u * (1 - u),
+    k.y0 + (k.y1 - k.y0) * u
+  ];
+  G.canThrow = () => { const p = G.player; return !p.dead && !p.car && !p.climb && p.coins > 0; };
+  G.actCoin = function (wx, wy, preview) {
     const p = G.player;
     if (p.dead || p.car || p.climb) return;
-    if (p.coins <= 0) { G.msg('No coins left.', 1.5); return; }
+    if (p.coins <= 0) { if (p.sneak) G.whistle(); else G.msg('No coins left.', 1.5); return; }
     p.coins--;
-    const ang = Math.atan2(wy - p.y, wx - p.x), d = Math.min(Math.hypot(wx - p.x, wy - p.y), 280, G.rayDist(p.x, p.y, ang, 280) - 8);
-    G.coins.push({ h0: p.z + 18 * G.HS, x0: p.x, y0: p.y, x1: p.x + Math.cos(ang) * d, y1: p.y + Math.sin(ang) * d, t: 0, dur: 0.5 });
+    G.coins.push({ ...(preview || G.coinPath(wx, wy)), t: 0, dur: 0.5 });
+    G.coinPreview = null;
+  };
+  // Out of coins, and crouched: a low whistle through the teeth. It carries a short way and brings the one nearest guard to look.
+  G.whistle = function () {
+    const p = G.player;
+    if (p.dead || p.car || G.time < (p.whistleAt === undefined ? -9 : p.whistleAt) + 1.5) return null;
+    p.whistleAt = G.time; G.sfx.whistle();
+    G.fx.push({ type: 'ring', x: p.x, y: p.y, r: 125, t: 0, dur: 0.5 });
+    return G.lure(p.x, p.y, 125);
   };
   G.actHolster = function () { // put the weapon away, or bring it out: people react to a weapon in the hand
     const p = G.player;
@@ -273,13 +363,45 @@
     if (G.focusCd > 0 || G.player.dead) return;
     G.focusT = G.focusMax = G.player.up.focus ? 12 : 7; G.focusCd = 18; G.sfx.suspicious();
   };
+  function recentBody(p) {
+    const b = p.took?.n;
+    return b && p.cd > 0 && !b.gone && dist(b, p) < 48 ? b : null;
+  }
+  function nearBody(p) {
+    if (p.car || p.z > 12) return null;
+    let best = null, bd = 36;
+    for (const b of G.bodies) {
+      const d = dist(b, p);
+      if (!b.gone && d < bd && G.los(p.x, p.y, b.x, b.y)) { bd = d; best = b; }
+    }
+    return best;
+  }
+  function drag(p, b) {
+    if (!p.moving) p.moveAng = p.ang;
+    p.drag = b; b.hidden = false; p.took = null; G.sfx.drag();
+  }
   G.actDrag = function () {
     const p = G.player;
     if (p.dead || p.car || p.z > 12 || p.climb) return;
-    if (p.drag) { p.drag.hidden = G.isHideSpot(p.drag.x, p.drag.y); if (p.drag.hidden) G.msg('Body hidden.', 1.5); p.drag = null; G.sfx.drag(); return; }
-    let best = null, bd = 36;
-    for (const b of G.bodies) { const d = dist(b, p); if (d < bd) { bd = d; best = b; } }
-    if (best) { p.drag = best; best.hidden = false; G.sfx.drag(); }
+    if (p.drag) {
+      const b = p.drag;
+      b.hidden = G.isHideSpot(b.x, b.y, true);
+      b.rangeAt = null;
+      if (b.hidden) G.msg('Body hidden.', 1.5);
+      else if (G.bodyRange(b) === 65) G.msg('Body in shadow. Visible up close.', 1.5);
+      p.drag = null; G.sfx.drag(); return;
+    }
+    // A second press during recovery picks up the person just taken down,
+    // even if another body is closer or another guard is in reach.
+    const recent = recentBody(p);
+    if (recent) return drag(p, recent);
+    const prey = G.stealthTarget();
+    if (prey) {
+      if (G.canChoke(prey) && p.cd <= 0) takedown(prey, false);
+      return;
+    }
+    const body = nearBody(p);
+    if (body) drag(p, body);
   };
 
   // ---------------------------------------------------------------- moving through the city, at any height
@@ -367,17 +489,28 @@
       p.reloadT -= dt;
       if (p.reloadT <= 0) { const w = G.WEAPONS[p.cur], n = Math.min(w.mag - p.mag[p.cur], p.ammo[p.cur]); p.mag[p.cur] += n; p.ammo[p.cur] -= n; }
     }
-    if (p.car) { p.x = p.car.x; p.y = p.car.y; p.ang = p.car.ang; p.moving = Math.abs(p.car.speed) > 10; p.sneak = false; p.inBush = false; p.light = 1; p.z = 0; p.air = false; p.climb = null; }
+    if (p.car) { p.x = p.car.x; p.y = p.car.y; p.ang = p.car.ang; p.moving = Math.abs(p.car.speed) > 10; p.sneak = false; p.inBush = false; p.light = 1; p.z = 0; p.air = false; p.climb = null; p.peek = 0; p.took = null; }
     else {
       onFoot(dt, inp);
       if (p.dead) return;
       if (G.aiming && !p.swim) p.armed = true; // aiming draws
+      { // crouched behind cover and aiming: she comes up just far enough to see and shoot over it, and sinks back when the aim is dropped
+        const want = p.sneak && p.cover && G.aiming && !p.swim && !p.climb && !p.air ? 1 : 0;
+        p.peek = (p.peek || 0) + (want - (p.peek || 0)) * Math.min(1, dt * 9); if (p.peek < 0.01) p.peek = 0;
+      }
+      if (p.took) { // F still held after a takedown: straight into dragging them
+        const n = p.took.n, since = G.time - p.took.t;
+        if (since > 1.5 || p.drag || !n.dead || n.gone) p.took = null;
+        else if (inp.hold && since > 0.3 && dist(n, p) < 48) drag(p, n);
+      }
       p.ang = Math.atan2(inp.aimY - p.y, inp.aimX - p.x);
       p.inBush = p.z < 6 && G.tileAt(p.x, p.y) === T.BUSH;
       { const beam = p.z < 30 ? G.torchAt(p.x, p.y) : 0, lamp = G.lightAt(p.x, p.y); p.beam = beam > lamp && beam > 0.15; p.light = Math.max(lamp, beam); } // lamps, signs, and any torch pointed at you
       if (inp.fire) G.actAttack(inp.aimX, inp.aimY, false);
       if (p.drag) {
-        const b = p.drag, tx = p.x - Math.cos(p.moveAng) * 17, ty = p.y - Math.sin(p.moveAng) * 17;
+        const b = p.drag, back = p.moveAng + Math.PI;
+        const reach = Math.min(17, G.rayDist(p.x, p.y, back, 24) - 5);
+        const tx = p.x + Math.cos(back) * reach, ty = p.y + Math.sin(back) * reach;
         b.x += (tx - b.x) * Math.min(1, dt * 12); b.y += (ty - b.y) * Math.min(1, dt * 12); b.bodyAng = p.moveAng;
       }
       for (const b of G.bodies) { // search the dead
@@ -392,10 +525,38 @@
     G.districtT = Math.max(0, G.districtT - dt);
   }
 
+  // While focus lasts, whoever the sights rest on for a moment is tagged: they stay marked, through walls and on the radar, after
+  // it fades (hud.js). The sights are "on" someone within a hand's width of them, or a couple of degrees far off.
+  function tagging(dt) {
+    const p = G.player;
+    if (!(G.focusT > 0) || p.dead) { p.tagging = null; return; }
+    const yaw = G.cam && G.cam.yaw !== undefined ? G.cam.yaw : p.ang;
+    let best = null, least = 9;
+    for (const n of G.npcs) {
+      if (n.dead || (n.kind !== 'guard' && n.kind !== 'target')) continue;
+      const dx = n.x - p.x, dy = n.y - p.y, d = Math.hypot(dx, dy);
+      if (d > 1300 || d < 1) continue;
+      // Distance to the projected body, including pitch and third-person
+      // camera offset. The headless simulation has no projection matrix.
+      let off;
+      if (G.project) {
+        const head = G.project(n.x, n.y, 29 * G.HS), foot = G.project(n.x, n.y, 0);
+        if (head.w <= 0 || foot.w <= 0) continue;
+        const y = Math.max(head.y, Math.min(foot.y, G.VH/2));
+        off = Math.hypot(head.x - G.VW/2, y - G.VH/2) / Math.max(18, (foot.y-head.y)*0.22);
+      } else off = Math.abs(G.angDiff(Math.atan2(dy, dx), yaw)) / Math.max(0.045, 12 / d);
+      if (off < 1 && off < least) { least = off; best = n; }
+    }
+    if (!best || best.tagged) { p.tagging = null; return; }
+    if (!p.tagging || p.tagging.n !== best) p.tagging = { n: best, t: 0 };
+    if ((p.tagging.t += dt) >= 0.35) { best.tagged = true; p.tagging = null; G.sfx.ping(0.7); floatText(best.x, best.y, '標  TAGGED', '#00f0ff', true); }
+  }
+
   G.updateWorld = function (dt, inp) {
     G.time += dt; G.stats.time += dt;
     G.updateCars(dt, inp);
     updatePlayer(dt, inp);
+    tagging(dt);
     G.updateNpcs(dt);
     G.updatePolice(dt);
     G.updateQuests(dt);

@@ -20,7 +20,8 @@
   #stage { width:min(100vw,160vh); aspect-ratio:16/10; position:relative; container-type:inline-size; }
   canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
   #gl { background:var(--ink); }
-  #game { cursor:crosshair; }
+  #stage[data-mouse="locked"], #stage[data-mouse="locked"] #game { cursor:none; }   /* main.js sets data-mouse: the mouse is captured, */
+  #stage[data-mouse="free"] #game { cursor:crosshair; }                             /* or it is free while the game is being played */
   .overlay { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:safe center;
     align-items:center; overflow:auto; text-align:center; padding:3cqw;
     background:var(--grid),linear-gradient(115deg,#02070efc,#06131bed 55%,#120916fa); }
@@ -131,7 +132,7 @@
       <h2 id="helpTitle">操作 &nbsp; Controls</h2>
       <div class="keys">
         <span><kbd>WASD</kbd> Walk / accelerate, reverse, steer</span>
-        <span><kbd>Mouse</kbd> or <kbd>Arrows</kbd> Look around</span>
+        <span><kbd>Mouse</kbd> or <kbd>Arrows</kbd> Look · <kbd>[ ]</kbd> sensitivity</span>
         <span><kbd>Shift</kbd> Run / release wall</span>
         <span><kbd>C</kbd> Toggle crouch</span>
         <span><kbd>Space</kbd> Jump / hold to climb / brake</span>
@@ -139,9 +140,9 @@
         <span><kbd>Click</kbd> Draw / attack · right-click aim</span>
         <span><kbd>H</kbd> Draw / holster · <kbd>R</kbd> Reload</span>
         <span><kbd>1–5</kbd> or wheel · Switch weapons</span>
-        <span><kbd>V</kbd> Blade / drop from above</span>
+        <span><kbd>V</kbd> Blade · silent kill from behind · drop from above</span>
         <span><kbd>E</kbd> Jobs, cars, shops, rest, vending</span>
-        <span><kbd>F</kbd> Drag / release · <kbd>Q</kbd> Toss coin</span>
+        <span><kbd>F</kbd> Choke out / drag · <kbd>Q</kbd> Coin (hold to aim) / whistle</span>
         <span><kbd>Z T G B Y</kbd> or <kbd>6–0</kbd> Cast spells</span>
         <span><kbd>X</kbd> Focus · <kbd>U</kbd> Change view</span>
         <span><kbd>M</kbd> City map · <kbd>J</kbd> Journal</span>
