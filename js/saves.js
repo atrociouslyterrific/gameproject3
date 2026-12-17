@@ -31,7 +31,8 @@
       magic: pick(G.magic, ['mend','feather','veil','rebirthAt','cd']),
       storyGroup: group(M.steps[M.i]?.mob),
       con: G.contracts.map(c => [c.done, !!c.clean, c.paid, c.alerted]),
-      sites: G.contracts.map(c => G.npcs.filter(n => n.site === c).map(n => pick(n, siteFields))),
+      sites: G.contracts.map(c => c.roster.map(n => pick(n, siteFields))),
+      lampsOut: (G.lampsOut || []).map(l => [l.x, l.y]),
       done: G.quests.filter(v => v.state === 'done').map(v => v.id),
       active: q && { id: q.id, step: q.step, t: q.t, group: group(q.mob),
         car: q.car && pick(q.car, carFields) },
@@ -83,16 +84,13 @@
         const c = G.contracts[i];
         if (!c) return;
         Object.assign(c, { done, clean, paid, alerted: !!alerted });
-        // The initial patrol order is fixed by sites.js. Keep these objects in
-        // the roster, including fallen guards, to retain their indices on re-save.
-        if (!done && d.sites?.[i]) {
-          G.npcs.filter(n => n.site === c).forEach((n, j) => {
-            const saved = d.sites[i][j];
-            if (saved) Object.assign(n, pick(saved, siteFields));
-          });
-        }
+        // Matched by place in the roster. Older saves left out guards whose bodies had
+        // been cleared away; those lists no longer line up, so that crew starts afresh.
+        const saved = d.sites?.[i];
+        if (saved?.length === c.roster.length) c.roster.forEach((n, j) => Object.assign(n, pick(saved[j], siteFields)));
         if (done) G.npcs = G.npcs.filter(n => n !== c.target);
       });
+      if (d.lampsOut && G.lampsRestore) G.lampsRestore(d.lampsOut);
       G.tracked = d.tracked ?? Math.max(0, G.contracts.findIndex(c => !c.done));
       const done = new Set(d.done);
       for (const q of G.quests) if (done.has(q.id)) q.state = 'done';

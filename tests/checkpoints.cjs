@@ -86,6 +86,54 @@ assert.equal(G.player.z,office.h);
 Object.assign(G.player,{ z:300, climb:{dx:1,dy:0} });
 assert(G.save() && G.load());
 assert.equal(G.player.z,300);
+// The dockside fence must not cut across the newer avenues.
+G.AX.forEach(ax => { for (let x = ax; x < ax + 4; x++) assert.equal(G.tile(x,101), ax < 146 ? G.T.CONCRETE : G.T.ROAD); });
+// A dead mark's men stay after the job is done, until the player is far away.
+G.resetWorld();
+const bounty = G.quests.find(q => q.type === 'bounty' && q.guards >= 2);
+Object.assign(G.player,{ x:bounty.x, y:bounty.y });
+assert(G.questInteract());
+const men = bounty.mob.slice(1);
+bounty.npc.dead = true;
+G.updateQuests(0.01);
+assert.equal(bounty.state,'done');
+assert(men.every(n => G.npcs.includes(n)));
+Object.assign(G.player,{ x:bounty.tx, y:bounty.ty });
+G.updatePolice(2);
+assert(men.every(n => G.npcs.includes(n)));
+Object.assign(G.player,{ x:bounty.tx > G.WORLD_W/2 ? 400 : G.WORLD_W-400, y:bounty.ty });
+G.updatePolice(2);
+assert(men.every(n => !G.npcs.includes(n)));
+// A fallen guard stays down after the body is cleared, whether or not the contract is finished.
+for (const finished of [false,true]) {
+  G.resetWorld();
+  const c = G.contracts[2], crew = c.roster.filter(n => n !== c.target);
+  G.kill(crew[0]);
+  crew.slice(1).forEach(n => n.wi = n.wps.length-1);
+  if (finished) G.kill(c.target);
+  Object.assign(G.player,{ x:12000, y:12000 });
+  G.updatePolice(2);
+  assert(!G.npcs.includes(crew[0]));
+  for (let i = 0; i < 2; i++) { // and again after saving a loaded game
+    assert(G.save() && G.load());
+    const now = G.contracts[2].roster;
+    assert.deepEqual(now.slice(0,crew.length).map(n => !!n.dead),crew.map((n,j) => j === 0));
+    assert(now.every(n => n.wps[n.wi]));
+    assert.equal(G.npcs.includes(G.contracts[2].target),!finished);
+  }
+}
+// An older save with a guard missing cannot be matched up, and must not give anyone another's route.
+const old = JSON.parse(slots.get('tsubaki-save-3'));
+old.con[2][0] = false;
+old.sites[2].shift();
+slots.set('tsubaki-save-3',JSON.stringify(old));
+assert(G.load() && G.contracts[2].roster.every(n => n.wps[n.wi]));
+// Street lamps shot out are remembered by the save (city3d.js puts them out).
+G.lampsOut = [{ x:48, y:80 }];
+let relit;
+G.lampsRestore = list => relit = list;
+assert(G.save() && G.load());
+assert.deepEqual(relit,[[48,80]]);
 localStorage.setItem = () => { throw Error('quota'); };
 assert.equal(G.save(),false);
 console.log('All checkpoint and job placement tests passed.');

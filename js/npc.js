@@ -24,6 +24,7 @@
       check(def.id + ' target', def.target.wps);
       site.target = G.makeNpc('target', def.target.wps[0].x, def.target.wps[0].y, { wps: def.target.wps, site, speed: 28, look: def.target.look });
       G.npcs.push(site.target);
+      site.roster = G.npcs.filter(n => n.site === site); // everyone here, in a fixed order, for saves.js: G.npcs loses the fallen once you are far away
       return site;
     });
     const [a, b] = G.copPosts;

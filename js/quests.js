@@ -105,7 +105,10 @@
     if (!q) return;
     drop(q); q.state = 'open'; q.step = 0; G.active = null; G.msg(why + '  The job is still on offer.', 4); G.sfx.empty(); G.save();
   };
-  function finish(q) { drop(q); q.state = 'done'; G.active = null; pay(q, '仕事完了  JOB DONE'); }
+  function finish(q) {
+    for (const n of q.mob || []) if (!n.dead) { n.quest = null; n.stray = true; } // a dead mark's men do not vanish with the job: they stay until you are well away (see updatePolice)
+    drop(q); q.state = 'done'; G.active = null; pay(q, '仕事完了  JOB DONE');
+  }
 
   // The spot the player should head for right now: { x, y, label, col, r }.
   G.objective = function () {

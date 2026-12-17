@@ -156,7 +156,7 @@
       if (n.kind === 'civ' && d > 1150 && n.state !== 'flee' && n !== p.drag) {
         const pos = spawnTile();
         if (pos) { if (n.dead) G.bodies.splice(G.bodies.indexOf(n), 1); freshCiv(n, pos); }
-      } else if (n.dead && n.kind !== 'civ' && n.kind !== 'target' && d > 1500 && n !== p.drag) n.gone = true;
+      } else if ((n.dead || n.stray) && n.kind !== 'civ' && n.kind !== 'target' && d > 1500 && n !== p.drag) n.gone = true; // the fallen, and men left over from a finished job
     }
     if (G.npcs.some(n => n.gone)) { G.bodies = G.bodies.filter(b => !b.gone); G.npcs = G.npcs.filter(n => !n.gone); }
   };

@@ -1096,7 +1096,7 @@
 
   // ------------------------------------------------------------ street lamps can be shot out
   // The lamp goes dark, its pool leaves the light map (and G.lightAt, which is what guards see by), glass comes down, and
-  // anyone in earshot comes to look. They stay out until a new game.
+  // anyone in earshot comes to look. They stay out until a new game; a save remembers which.
   const lampsBy = new Map(), lightOf = new Map();
   for (const l of G.lights) lightOf.set(l.x + ',' + l.y, l);
   for (const [key, list] of propsBy) { const ls = list.filter(p => p.type === 'lamp' && lightOf.has(p.x + ',' + p.y)); if (ls.length) lampsBy.set(key, ls); }
@@ -1123,20 +1123,28 @@
     return best;
   };
   G.lampsOut = [];
-  G.lampOut = function (p) {
-    if (p.out) return;
+  function douse(p) {
     p.out = true; G.lampsOut.push(p);
-    const l = lightOf.get(p.x + ',' + p.y), top = lampTop(p), pl = G.player;
+    const l = lightOf.get(p.x + ',' + p.y);
     if (l) { l.off = true; relight(l, -1); }
     rebuild(p);
+  }
+  G.lampOut = function (p) {
+    if (p.out) return;
+    const top = lampTop(p), pl = G.player;
+    douse(p);
     G.fx.push({ type: 'spark', x: p.x, y: p.y, h: top, t: 0, dur: 0.14 });
     G.bits(p.x, p.y, top, 12, [0.75, 0.82, 0.9], 46, 0, 0, { r: 0.2, up: 0.15 });  // glass
     G.bits(p.x, p.y, top, 6, [1, 0.8, 0.4], 95, 0, 0, { r: 0.13, em: 5, up: 0.3 }); // and a spit of sparks
-    if (G.sfx.glass) G.sfx.glass(Math.max(0, 1 - Math.hypot(p.x - pl.x, p.y - pl.y) / 560));
+    const vol = 1 - Math.hypot(p.x - pl.x, p.y - pl.y) / 560; // a rifle reaches further than this can be heard, and silence is not a volume the audio can play
+    if (vol > 0 && G.sfx.glass) G.sfx.glass(vol);
     G.noise(p.x, p.y, 150);
   };
   G.lampsReset = function () {
     for (const p of G.lampsOut) { p.out = false; const l = lightOf.get(p.x + ',' + p.y); if (l) { l.off = false; relight(l, 1); } rebuild(p); }
     G.lampsOut = [];
+  };
+  G.lampsRestore = function (list) { // put out the lamps a save says were shot: [[x, y], …]
+    for (const [x, y] of list) { const p = (lampsBy.get(Math.floor(x / CPX) + ',' + Math.floor(y / CPX)) || []).find(q => q.x === x && q.y === y); if (p && !p.out) douse(p); }
   };
 })();
