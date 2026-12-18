@@ -299,7 +299,7 @@ class Builder:
                 k = (i + 1) % segs
                 vs = (rings_out[idx][k], rings_out[idx][i], rings_in[idx][i], rings_in[idx][k]) if rev else (rings_out[idx][i], rings_out[idx][k], rings_in[idx][k], rings_in[idx][i])
                 fc = self.bm.faces.new(vs)
-                fc.material_index = M_STL if idx == 0 else M_BLK
+                fc.material_index = M_CRB if idx == 0 else M_BLK
                 fc.smooth = False
         bmesh.ops.recalc_face_normals(self.bm, faces=list(self.bm.faces))
 
@@ -553,18 +553,18 @@ def build_rifle():
     body.grip_bar(0.96, 0.16, 0.88, -0.06, 0.04, 0.04, M_STL, bevel=0.006)
     body.box(-1.08, 0.44, 0.0, 0.22, 0.30, 0.28, M_BLK, bevel=0.022)
     body.box(-0.98, 0.90, 0.0, 0.025, 0.12, 0.20, M_BOR, bevel=0.005)
-    # Hollow sculpted telescopic scope centred at y = 1.62 + twin scope rings + knurled turrets!
+    # Hollow sculpted telescopic scope centred at y = 1.62 + twin hollow scope rings + knurled turrets!
     sy = 1.62
     for rx in (1.05, 3.10):
-        body.box(rx, 1.24, 0.0, 0.20, 0.20, 0.20, M_BLK, bevel=0.014)
-        body.cyl_x(rx - 0.18, rx + 0.18, sy, 0.0, 0.39, 0.39, 18, M_TI, bevel=0.008)
+        body.box(rx, 1.15, 0.0, 0.20, 0.16, 0.20, M_BLK, bevel=0.014)
+        body.hollow_tube_x(sy, 0.0, [(rx - 0.18, 0.405, 0.345), (rx + 0.18, 0.405, 0.345)], segs=24, mat_out=M_TI, mat_in=M_BOR)
     scope_prof = [
-        (-0.34, 0.40, 0.30), (0.35, 0.40, 0.30), (0.72, 0.34, 0.27),
-        (3.45, 0.34, 0.27), (4.25, 0.47, 0.38), (4.85, 0.48, 0.40),
+        (-0.34, 0.39, 0.335), (0.35, 0.39, 0.33), (0.72, 0.35, 0.295),
+        (3.45, 0.35, 0.295), (4.25, 0.47, 0.40), (4.85, 0.48, 0.415),
     ]
     body.hollow_tube_x(sy, 0.0, scope_prof, segs=24, mat_out=M_BLK, mat_in=M_BOR, ring_rings=(4,))
-    body.cyl_y(2.05, sy + 0.32, sy + 0.56, 0.0, 0.135, 0.125, 14, M_TI, bevel=0.008)  # elevation turret
-    body.cyl_z(2.05, sy, 0.30, 0.54, 0.125, 0.115, 14, M_TI, bevel=0.008)             # windage turret
+    body.cyl_y(2.05, sy + 0.34, sy + 0.56, 0.0, 0.13, 0.12, 14, M_TI, bevel=0.008)    # elevation turret (outside bore)
+    body.cyl_z(2.05, sy, 0.34, 0.55, 0.12, 0.11, 14, M_TI, bevel=0.008)               # windage turret (outside bore)
 
     # --- SLIDE (heavy machined bolt carrier + swept bolt handle)
     slide.box(1.95, 0.66, 0.08, 0.48, 0.19, 0.18, M_STL, bevel=0.014)
@@ -745,8 +745,8 @@ def process_weapon(name, parts_dict, anchors, mats):
     orm_out[:, :, 2] = np.clip(mt_arr[:, :, 0], 0.0, 1.0)
 
     tex_albedo = encode_np(albedo_out, 'PNG', is_data=False)
-    tex_norm = encode_np(norm_arr, 'JPEG', 90, is_data=True)
-    tex_orm = encode_np(orm_out, 'JPEG', 88, is_data=True)
+    tex_norm = encode_np(norm_arr, 'PNG', is_data=True)
+    tex_orm = encode_np(orm_out, 'JPEG', 90, is_data=True)
 
     # Triangulate & extract per-part quantized geometry with split smooth/flat loop normals
     bm_out = bmesh.new()

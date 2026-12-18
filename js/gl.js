@@ -332,7 +332,7 @@ uniform vec4 uLP[${MAXL}]; uniform vec3 uLC[${MAXL}]; uniform int uLN; uniform f
 ${SHAD_GLSL}
 vec3 lightAt(vec3 p, vec3 n){
   float sh = shadowAt(p, n);
-  vec3 L = vec3(0.032,0.043,0.070) * (0.76 + 0.24 * sh) + vec3(0.056,0.072,0.118) * max(dot(n, ${MOON}), 0.0) * sh + vec3(0.01,0.01,0.02) * n.y;
+  vec3 L = vec3(0.032,0.043,0.070) * (0.68 + 0.32 * sh) + vec3(0.075,0.096,0.152) * max(dot(n, ${MOON}), 0.0) * sh + vec3(0.01,0.01,0.02) * n.y;
   L += vec3(0.5, 0.56, 0.75) * uFlash * (0.45 + 0.55 * max(n.y, 0.0)); // lightning
   L += texture(uLM, p.xz / uWorld).rgb * ${STREET} * clamp(1.0 - (p.y - 40.0) / 170.0, 0.0, 1.0) * (0.6 + 0.4 * max(n.y, 0.0));
   for (int i = 0; i < ${MAXL}; i++) {
@@ -653,54 +653,54 @@ vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN){
 void main(){
   if (uClip > 0.5 && vPos.y < 0.0) discard;
   vec4 tex = texture(uTex, vUV);
-  vec3 base = tex.rgb * vCol.rgb;
+  // Baked Cycles albedo is sRGB-encoded; decode to true linear so dark obsidian gunmetal & carbon polymer stay rich and deep.
+  vec3 base = (uUsePBR > 0.5 ? pow(max(tex.rgb, vec3(0.0)), vec3(2.2)) : tex.rgb) * vCol.rgb;
   vec3 N = normalize(vNor), dir = vPos - uEye; float dist = max(length(dir), 0.001); vec3 V = -dir / dist;
   if (dot(N, V) < 0.0) N = -N;
   float ao = 1.0, rough = 0.45, metal = 0.0;
   if (uUsePBR > 0.5) {
     vec3 orm = texture(uORM, vUV).rgb;
-    ao = mix(0.28, 1.0, orm.r);
-    rough = clamp(orm.g, 0.09, 0.92);
+    ao = mix(0.22, 1.0, orm.r);
+    rough = clamp(orm.g, 0.10, 0.92);
     metal = clamp(orm.b, 0.0, 1.0);
     vec3 mapN = texture(uNorm, vUV).rgb * 2.0 - 1.0;
-    if (dot(mapN.xy, mapN.xy) > 1e-5) N = perturbNormal(N, vPos, vUV, normalize(vec3(mapN.xy * 1.15, max(mapN.z, 0.15))));
+    if (dot(mapN.xy, mapN.xy) > 1e-5) N = perturbNormal(N, vPos, vUV, normalize(vec3(mapN.xy * 0.85, max(mapN.z, 0.25))));
   } else {
     bool isSteel = vGloss > 0.25 && vGloss < 0.5;
     bool isPoly = vGloss > 0.05 && vGloss <= 0.25;
     metal = isSteel ? 0.86 : isPoly ? 0.06 : (vGloss > 0.5 ? 0.78 : 0.18);
     rough = isSteel ? 0.26 : isPoly ? 0.68 : 0.36;
   }
-  // Fine brushed-metal grain along barrel axis + micro rain sheen outdoors
-  float brush = noise(vec2(vObj.x * 11.0, vObj.y * 170.0 + vObj.z * 135.0));
-  if (metal > 0.4) { base *= 0.92 + 0.16 * brush; rough = clamp(rough + (brush - 0.5) * 0.08, 0.09, 0.85); }
-  float rainBead = uOutdoors * smoothstep(0.76, 0.93, noise(vObj.xz * 26.0 + vObj.y * 18.0)) * smoothstep(0.15, 0.75, N.y);
-  rough = mix(rough, 0.09, rainBead * 0.75);
-  vec3 F0 = mix(vec3(0.04), max(base, vec3(0.18)), metal);
+  // Fine brushed-metal grain along barrel axis + smooth continuous rain clearcoat outdoors (no high-freq aliasing)
+  float brush = noise(vec2(vObj.x * 12.0, vObj.y * 190.0 + vObj.z * 155.0));
+  if (metal > 0.4) { base *= 0.90 + 0.20 * brush; rough = clamp(rough + (brush - 0.5) * 0.06, 0.12, 0.85); }
+  rough *= mix(1.0, 0.84, uOutdoors * smoothstep(0.25, 0.85, N.y));
+  vec3 F0 = mix(vec3(0.04), max(base * 1.55, vec3(0.075, 0.085, 0.105)), metal);
   vec3 diffAlb = base * (1.0 - metal * 0.92);
   vec3 lm = texture(uLM, vPos.xz / uWorld).rgb;
   vec3 rv = reflect(-V, N);
   float nv = max(dot(N, V), 0.002);
   vec3 Fenv = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - nv, 5.0);
 
-  // 1) Streetlight environment IBL (neon horizon reflection + sky zenith)
+  // 1) Streetlight environment IBL (sleek dark metal catching crisp neon horizon reflections)
   vec3 envStreet = texture(uLM, (vPos.xz + rv.xz * 95.0) / uWorld).rgb;
-  vec3 envSky = sky(rv) * 3.2 + vec3(0.08, 0.13, 0.22) * smoothstep(-0.25, 0.75, rv.y) + vec3(0.03, 0.14, 0.20) * exp(-abs(rv.y) * 5.0);
-  vec3 envCol = mix(envStreet * 1.45 + envSky, (lm * 0.9 + vec3(0.06, 0.09, 0.14)), rough * 0.72);
-  vec3 c = diffAlb * (vec3(0.055, 0.072, 0.105) + lm * 1.35 + vec3(0.45, 0.52, 0.72) * uFlash) * ao;
-  c += envCol * Fenv * (0.42 + 0.95 * (1.0 - rough)) * mix(0.45, 1.0, ao);
+  vec3 envSky = sky(rv) * 1.9 + vec3(0.05, 0.08, 0.14) * smoothstep(-0.2, 0.75, rv.y) + vec3(0.015, 0.09, 0.14) * exp(-abs(rv.y) * 6.0);
+  vec3 envCol = mix(envStreet * 1.40 + envSky, (lm * 0.75 + vec3(0.035, 0.05, 0.08)), rough * 0.75);
+  vec3 c = diffAlb * (vec3(0.038, 0.052, 0.082) + lm * 1.25 + vec3(0.42, 0.50, 0.70) * uFlash) * ao;
+  c += envCol * Fenv * (0.26 + 0.88 * (1.0 - rough)) * mix(0.28, 1.0, ao);
 
-  // 2) Dominant local street-light key (directional neon glint)
+  // 2) Dominant local street-light key (directional neon chamfer glint)
   vec3 stLit, stDir = towardsLightW(vPos, rv, stLit);
-  vec3 keyCol = stLit * 1.9 + vec3(0.09, 0.13, 0.20);
-  c += (diffAlb * max(dot(N, stDir), 0.0) * 0.318 + pbrSpec(N, V, stDir, rough, F0) * 1.35) * keyCol * ao;
+  vec3 keyCol = stLit * 1.85 + vec3(0.07, 0.10, 0.16);
+  c += (diffAlb * max(dot(N, stDir), 0.0) * 0.318 + pbrSpec(N, V, stDir, rough, F0) * 1.45) * keyCol * ao;
 
-  // 3) Sculpted 3-point viewmodel rim/key lights (carves bevels & chamfers cleanly even in dark alleys)
-  vec3 rimDir = normalize(-uCamR * 0.62 + uCamU * 0.72 - uCamF * 0.30);
-  vec3 rimCol = mix(vec3(0.18, 0.30, 0.44), lm * 1.4 + vec3(0.14, 0.24, 0.36), 0.55);
-  c += (diffAlb * max(dot(N, rimDir), 0.0) * 0.16 + pbrSpec(N, V, rimDir, max(rough, 0.16), F0) * 0.85) * rimCol * ao;
-  vec3 fillDir = normalize(uCamR * 0.55 + uCamU * 0.65 + uCamF * 0.52);
-  vec3 fillCol = vec3(0.16, 0.18, 0.23) + lm * 0.45;
-  c += (diffAlb * max(dot(N, fillDir), 0.0) * 0.14 + pbrSpec(N, V, fillDir, max(rough, 0.24), F0) * 0.48) * fillCol * ao;
+  // 3) Sculpted 3-point viewmodel rim/key lights (carves bevels & serrations sharply even in dark alleys)
+  vec3 rimDir = normalize(-uCamR * 0.68 + uCamU * 0.68 - uCamF * 0.28);
+  vec3 rimCol = mix(vec3(0.14, 0.26, 0.42), lm * 1.35 + vec3(0.10, 0.20, 0.34), 0.55);
+  c += (diffAlb * max(dot(N, rimDir), 0.0) * 0.14 + pbrSpec(N, V, rimDir, max(rough, 0.14), F0) * 1.05) * rimCol * ao;
+  vec3 fillDir = normalize(uCamR * 0.52 + uCamU * 0.72 + uCamF * 0.46);
+  vec3 fillCol = vec3(0.11, 0.13, 0.17) + lm * 0.38;
+  c += (diffAlb * max(dot(N, fillDir), 0.0) * 0.10 + pbrSpec(N, V, fillDir, max(rough, 0.20), F0) * 0.52) * fillCol * ao;
 
   // 4) Dynamic point lights (muzzle flash, car headlights, police sirens, holo bounce)
   for (int i = 0; i < ${MAXL}; i++) {
@@ -708,11 +708,11 @@ void main(){
     vec3 d = uLP[i].xyz - vPos; float r = length(d), a = max(0.0, 1.0 - r / uLP[i].w);
     vec3 ld = d / max(r, 0.001);
     float nl = max(dot(N, ld), 0.0);
-    c += uLC[i] * (a * a) * (diffAlb * (0.22 + 0.78 * nl) * 0.45 + pbrSpec(N, V, ld, rough, F0) * 1.25);
+    c += uLC[i] * (a * a) * (diffAlb * (0.20 + 0.80 * nl) * 0.42 + pbrSpec(N, V, ld, rough, F0) * 1.35);
   }
   // Controlled crisp emissive accents (charge rails, tritium sights, ammo strips)
   float glow = (1.0 - tex.a) * 1.85;
-  c += base * max(vEm, 0.0) + tex.rgb * glow;
+  c += base * max(vEm, 0.0) + pow(max(tex.rgb, vec3(0.0)), vec3(1.2)) * glow;
   o = vec4(c, 1.0);
 }`;
   // Building fronts. Nothing here is a picture: the wall material, the window in each bay and the room behind it are

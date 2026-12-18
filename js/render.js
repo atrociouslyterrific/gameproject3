@@ -983,7 +983,7 @@
       };
       const contact = (x,y,z) => add(add(add(T,g,x*HS),gu0,y*HS),gr0,z*HS);
       const right = melee ? hold(T, add(B.f,g,-0.4), g, 1)
-        : hold(contact(0.05,-0.47,0), add(g,gu0,0.24), gu0, 1);
+        : hold(contact(0.02,-0.60,0), add(g,gu0,0.22), gu0, 1);
       const vertical = wid === 'smg' || e.reloadT > 0;
       const left = !Lg ? null : melee ? hold(contact(...Lg),right.pd,g,0)
         : vertical ? hold(contact(...Lg),g,gu0,0)
