@@ -33,7 +33,8 @@ function boot({ lock = true, storage = 'ok', saved } = {}) {
   if (lock) cv.requestPointerLock = opts => { requests.push(opts); return pending = { then(ok, bad) { this.bad = bad; } }; };
   G = global.G = { cv, VW: 1024, VH: 640, gl: {}, slot: 1, readSlot: () => null, camSnap() {}, render() {}, save: () => true, load: () => true, updateWorld() {},
     resetWorld() { G.messages = []; G.showMap = G.showLog = false; }, msg(text, t) { G.messages.unshift({ text, t }); }, audio: { start() {}, toggleMute() {} },
-    player: { x: 0, y: 0, yen: 0 }, SHOP: [], cam: { yaw: 0 }, look: (dx, dy) => looks.push([dx, dy]), actAttack() { attacks++; }, aimPoint: () => ({ x: 0, y: 0 }) };
+    player: { x: 0, y: 0, yen: 0 }, SHOP: [], cam: { yaw: 0 }, look: (dx, dy) => looks.push([dx, dy]), actAttack() { attacks++; }, aimPoint: () => ({ x: 0, y: 0 }),
+    tutorialSeen: () => true, startTutorial() {}, endTutorial() {}, updateTutorial() {}, tutorialSkip() {}, tutorialToggle() {} }; // (js/tutorial.js: not what is being tested here)
   delete require.cache[path]; require(path);
   fire('startBtn', 'click'); // Begin
   assert.equal(G.state, 'play');

@@ -2,7 +2,7 @@
 // pavement, engines and sirens run as loops whose levels follow what is happening; shots, doors and the rest are one-offs.
 (function () {
   const G = (window.G = window.G || {});
-  let ctx = null, master = null, muted = false, white = null, loops = null;
+  let ctx = null, master = null, muted = false, white = null, loops = null, echo = null;
   const SCALE = [146.83, 155.56, 196.0, 220.0, 233.08, 293.66, 311.13, 392.0, 440.0]; // D Eb G A Bb … for the few musical cues
 
   function ensure() {
@@ -14,40 +14,83 @@
       white = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate); // two seconds of hiss, shared by everything
       const d = white.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      // What a loud noise does in a street between tall buildings: it comes back off them, a few times, duller each time.
+      // Anything sent to `echo` (see `send`, below) is heard again that way.
+      echo = ctx.createGain();
+      for (const [late, again, level] of [[0.118, 0.36, 0.5], [0.197, 0.22, 0.3]]) {
+        const dl = ctx.createDelay(0.5), lp = ctx.createBiquadFilter(), fb = ctx.createGain(), out = ctx.createGain();
+        dl.delayTime.value = late; lp.type = 'lowpass'; lp.frequency.value = 1700; fb.gain.value = again; out.gain.value = level;
+        echo.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(out); out.connect(master);
+      }
     } catch (e) { ctx = null; }
     return !!ctx;
   }
   const live = () => ensure() && !muted;
 
+  const wet = (node, send) => { if (send > 0 && echo) { const s = ctx.createGain(); s.gain.value = send; node.connect(s); s.connect(echo); } }; // send: how much of it comes back off the buildings
   // A burst of filtered noise: `type` filter sweeping f0 → f1, fading over `dur`.
-  function burst(dur, vol, type, f0, f1 = f0, when = 0, q = 0.7, attack = 0.002) {
+  function burst(dur, vol, type, f0, f1 = f0, when = 0, q = 0.7, attack = 0.002, send = 0) {
     if (!live()) return;
     const t = ctx.currentTime + when, s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
     s.buffer = white; s.loop = true;
     f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f); f.connect(g); g.connect(master);
+    s.connect(f); f.connect(g); g.connect(master); wet(g, send);
     s.start(t, Math.random() * 1.5); s.stop(t + dur + 0.05);
   }
   // A pitched tone sliding from f0 to f1.
-  function tone(f0, f1, dur, vol, type = 'sine', when = 0) {
+  function tone(f0, f1, dur, vol, type = 'sine', when = 0, send = 0) {
     if (!live()) return;
     const t = ctx.currentTime + when, o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(master);
+    o.connect(g); g.connect(master); wet(g, send);
     o.start(t); o.stop(t + dur + 0.05);
   }
+  // Each gun's own report. crack: the sharp front of it [from Hz, to Hz, seconds, level, how narrow]; body: the bark behind
+  // that [from, to, seconds, level]; thump: what is felt in the chest [from, to, seconds, level]; tail: it rolling away
+  // [seconds, level]; send: how much of the whole comes back off the buildings.
+  const GUNS = {
+    pistol:  { crack: [2600, 1100, 0.045, 0.9, 0.9],  body: [820, 240, 0.16, 0.6],  thump: [150, 44, 0.13, 0.8],  tail: [0.55, 0.12], send: 0.5 },
+    smg:     { crack: [3200, 1500, 0.035, 0.75, 1.1], body: [1000, 320, 0.1, 0.48], thump: [170, 60, 0.08, 0.6],  tail: [0.3, 0.07],  send: 0.3 },
+    shotgun: { crack: [1500, 500, 0.07, 1, 0.6],      body: [520, 120, 0.3, 0.85],  thump: [100, 30, 0.26, 1],    tail: [0.95, 0.2],  send: 0.7 },
+    rifle:   { crack: [3800, 1400, 0.05, 1, 1.4],     body: [900, 200, 0.2, 0.7],   thump: [125, 34, 0.2, 0.95],  tail: [1.1, 0.18],  send: 0.8 },
+  };
   const pluck = (f, vol = 0.2, dur = 1, when = 0, type = 'triangle') => tone(f, f * 0.995, dur, vol, type, when);
 
   G.sfx = {
     // gunfire: a crack, the body of the report, a thump you feel, and the sound rolling off the buildings
-    loudShot() { burst(0.05, 0.9, 'highpass', 1800, 900); burst(0.2, 0.7, 'bandpass', 700, 220, 0, 0.6); tone(120, 38, 0.16, 0.7); burst(0.9, 0.16, 'lowpass', 1400, 300, 0.05); },
-    shot() { burst(0.07, 0.3, 'bandpass', 2600, 1400, 0, 1.2); burst(0.12, 0.14, 'lowpass', 600, 200, 0.01); burst(0.012, 0.25, 'highpass', 5000, 5000, 0.035); }, // suppressed: a cough and the action cycling
+    loudShot(id) {
+      const s = GUNS[id] || GUNS.pistol, [c0, c1, cd, cv, cq] = s.crack, [b0, b1, bd, bv] = s.body, [t0, t1, td, tv] = s.thump;
+      burst(0.012, cv * 0.6, 'highpass', 5200, 3000);                               // the first snap of it
+      burst(cd, cv, 'bandpass', c0, c1, 0, cq, 0.001, s.send);                      // the crack
+      burst(bd, bv, 'bandpass', b0, b1, 0, 0.6, 0.002, s.send * 0.6);               // the bark behind it
+      tone(t0, t1, td, tv); tone(t0 * 0.5, t1 * 0.62, td * 1.3, tv * 0.5);          // the thump, and the weight under that
+      burst(s.tail[0], s.tail[1], 'lowpass', 1400, 280, 0.04, 0.7, 0.01, s.send);   // and it rolling away down the street
+      if (id === 'shotgun') { burst(0.03, 0.3, 'bandpass', 1500, 900, 0.3, 3); burst(0.035, 0.34, 'bandpass', 1900, 1200, 0.46, 3); }        // the fore-end back, and forward
+      else if (id === 'rifle') { burst(0.03, 0.24, 'bandpass', 2100, 1500, 0.4, 3); burst(0.03, 0.27, 'bandpass', 1700, 2300, 0.58, 3); } // the bolt
+    },
+    // suppressed: not a thin click but a tight thump, the gas let go low in the throat, and the action going back and home
+    shot(id) {
+      const k = id === 'rifle' ? 1.25 : id === 'smg' ? 0.8 : 1;
+      tone(210, 72, 0.075, 0.5 * k); burst(0.09, 0.42 * k, 'bandpass', 780, 300, 0, 0.9, 0.002, 0.12);
+      burst(0.05, 0.2, 'bandpass', 2300, 1300, 0, 1.2);                                                        // a little of the crack still gets out
+      burst(0.016, 0.34, 'bandpass', 3400, 2600, 0.042, 5); tone(2400, 1700, 0.02, 0.07, 'square', 0.044);     // steel going back…
+      burst(0.02, 0.3, 'bandpass', 2700, 3300, 0.085, 5);                                                      // …and home again
+    },
+    // one of hers has told: a dry tick for a body hit, a brighter double one for the head, and a lower, final one for a kill
+    hit(kind) {
+      if (kind === 'head') { tone(3100, 2900, 0.05, 0.11, 'triangle'); tone(4650, 4400, 0.06, 0.07, 'sine', 0.035); burst(0.018, 0.16, 'highpass', 4500, 6000); }
+      else if (kind === 'kill') { tone(980, 520, 0.09, 0.16, 'triangle'); tone(2350, 2200, 0.07, 0.1, 'triangle', 0.02); burst(0.03, 0.16, 'bandpass', 1900, 900, 0, 2); }
+      else { tone(1750, 1300, 0.035, 0.1, 'triangle'); burst(0.02, 0.12, 'bandpass', 2600, 1800, 0, 3); }
+    },
     enemyShot() { burst(0.05, 0.6, 'highpass', 1500, 800); burst(0.24, 0.55, 'bandpass', 520, 180, 0, 0.6); tone(100, 40, 0.14, 0.45); burst(0.8, 0.12, 'lowpass', 1100, 260, 0.06); },
     empty() { burst(0.015, 0.25, 'highpass', 4200, 4200); },
     reload() { burst(0.03, 0.22, 'bandpass', 2400, 2400, 0, 3); burst(0.05, 0.18, 'bandpass', 900, 600, 0.12, 2); burst(0.035, 0.3, 'bandpass', 1900, 1900, 0.34, 3); },
-    swing() { burst(0.16, 0.3, 'bandpass', 500, 3200, 0, 1.4, 0.03); },
+    swing(heavy) { // the air parting, the steel singing as it goes, and the low burr of the heat in its edge
+      const k = heavy ? 1.35 : 1;
+      burst(0.16 * k, 0.3, 'bandpass', 500, 3200 / k, 0, 1.4, 0.03); burst(0.2 * k, 0.15, 'bandpass', 1700, 5600, 0.01, 9, 0.04); tone(260 / k, 150 / k, 0.2 * k, 0.06, 'sawtooth');
+    },
     takedown() { burst(0.07, 0.35, 'bandpass', 3000, 900, 0, 1.5); burst(0.16, 0.4, 'lowpass', 420, 120, 0.05); tone(90, 50, 0.2, 0.3, 'sine', 0.05); },
     hurt() { burst(0.1, 0.45, 'lowpass', 500, 150); tone(140, 70, 0.22, 0.3, 'sawtooth'); },
     drag() { burst(0.25, 0.1, 'lowpass', 380, 200, 0, 0.7, 0.05); },
@@ -67,7 +110,12 @@
     // steel
     unsheathe() { burst(0.3, 0.2, 'bandpass', 1800, 7500, 0, 4, 0.05); tone(3900, 4100, 0.5, 0.035, 'sine', 0.2); },
     sheathe() { burst(0.26, 0.14, 'bandpass', 6000, 1500, 0, 4, 0.04); burst(0.025, 0.25, 'bandpass', 1400, 1400, 0.27, 3); },
-    cut() { burst(0.1, 0.4, 'bandpass', 4200, 1400, 0, 1.6); burst(0.16, 0.3, 'lowpass', 520, 140, 0.03); },                        // the blade finding someone
+    cut(heavy) { // the blade finding someone: the edge going in, the weight behind it, the steel ringing after, and the hot edge hissing
+      const k = heavy ? 1.3 : 1;
+      burst(0.1, 0.42 * k, 'bandpass', 4200, 1400, 0, 1.6); burst(0.16 * k, 0.32 * k, 'lowpass', 520, 130, 0.02);
+      tone(2700, 2380, 0.16 * k, 0.06, 'triangle', 0, 0.3); burst(0.2, 0.08, 'highpass', 5200, 7500, 0.03, 0.7, 0.01);
+      if (heavy) tone(95, 42, 0.2, 0.4);
+    },
     step(vol = 0.12) { burst(0.06, vol, 'lowpass', 900, 260); burst(0.05, vol * 0.6, 'highpass', 3200, 5200, 0.012); }, // a sole coming down on wet paving
     thunder() { burst(0.18, 0.5, 'bandpass', 1500, 300, 0, 0.5); burst(3.6, 0.7, 'lowpass', 220, 45, 0.05, 0.6, 0.12); burst(2.4, 0.3, 'lowpass', 600, 90, 0.3, 0.6, 0.2); },
     siren() {}, // the patrol cars' own sirens carry now (see update)

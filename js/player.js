@@ -5,13 +5,21 @@
   const TAU = Math.PI * 2;
 
   G.WEAPONS = {
-    katana:  { name: 'Katana', jp: '刀', melee: true, range: 42, arc: 1.0, cd: 0.42 },
-    odachi:  { name: 'Ōdachi', jp: '大太刀', melee: true, range: 64, arc: 1.4, cd: 0.7 },
-    pistol:  { name: 'Pistol', jp: '拳銃', mag: 8, cd: 0.26, dmg: 55, range: 480, noise: 430, silNoise: 95, spread: 0.025, reload: 1.1, kick: 0.02 },
-    smg:     { name: 'SMG', jp: '短機関銃', mag: 30, cd: 0.085, dmg: 26, range: 420, noise: 480, silNoise: 130, spread: 0.085, reload: 1.6, auto: true, kick: 0.012 },
-    shotgun: { name: 'Shotgun', jp: '散弾銃', mag: 5, cd: 0.8, dmg: 26, pellets: 7, range: 250, noise: 560, spread: 0.26, reload: 2.0, noSil: true, kick: 0.07 },
-    rifle:   { name: 'Rifle', jp: '小銃', mag: 5, cd: 1.0, dmg: 210, range: 640, noise: 650, silNoise: 170, spread: 0.004, reload: 2.2, kick: 0.08 },
+    katana:  { name: 'Katana', jp: '刀', melee: true, range: 42, arc: 1.0, cd: 0.42, hitAt: 0.09 },
+    odachi:  { name: 'Ōdachi', jp: '大太刀', melee: true, range: 64, arc: 1.4, cd: 0.7, hitAt: 0.13 },
+    pistol:  { name: 'Pistol', jp: '拳銃', mag: 8, cd: 0.26, dmg: 55, range: 480, noise: 430, silNoise: 95, spread: 0.025, reload: 1.1, kick: 0.02,
+               bloom: 0.5, rec: { back: 0.55, flip: 0.15, roll: 0.07, yaw: 0.03, stiff: 30, damp: 0.5 } },               // a crisp flip, and back on target at once
+    smg:     { name: 'SMG', jp: '短機関銃', mag: 30, cd: 0.085, dmg: 26, range: 420, noise: 480, silNoise: 130, spread: 0.085, reload: 1.6, auto: true, kick: 0.012,
+               bloom: 0.16, rec: { back: 0.24, flip: 0.045, roll: 0.09, yaw: 0.035, stiff: 40, damp: 0.55 } },           // tight, fast chatter that never quite settles
+    shotgun: { name: 'Shotgun', jp: '散弾銃', mag: 5, cd: 0.8, dmg: 26, pellets: 7, range: 250, noise: 560, spread: 0.26, reload: 2.0, noSil: true, kick: 0.07,
+               heavy: true, shove: 26, rec: { back: 1.5, flip: 0.15, roll: 0.09, yaw: 0.02, stiff: 14, damp: 0.75, punch: 0.05 } }, // a thump into the shoulder
+    rifle:   { name: 'Rifle', jp: '小銃', mag: 5, cd: 1.0, dmg: 210, range: 640, noise: 650, silNoise: 170, spread: 0.004, reload: 2.2, kick: 0.08,
+               heavy: true, shove: 18, rec: { back: 1.15, flip: 0.09, roll: 0.03, yaw: 0.01, stiff: 17, damp: 0.85, punch: 0.04 } }, // straight back along the rail, with authority
   };
+  // melee: hitAt = how long after a swing starts the blade reaches what it is cutting. guns: bloom = how much a shot opens up
+  // the ones after it; heavy/shove = it staggers whoever it hits, and throws them back if it kills; rec = how the gun kicks in
+  // the hands (back: along the barrel, in gun units; flip, roll, yaw: radians at the peak; stiff, damp: the spring that
+  // brings it back; punch: how far the view itself jolts open).
   const ORDER = ['katana', 'odachi', 'pistol', 'smg', 'shotgun', 'rifle'];
   const SLOT = { 1: ['katana', 'odachi'], 2: ['pistol'], 3: ['smg'], 4: ['shotgun'], 5: ['rifle'] };
 
@@ -39,9 +47,40 @@
   G.msg = (text, dur = 3.5) => { G.messages.unshift({ text, t: dur }); if (G.messages.length > 3) G.messages.pop(); };
   const floatText = (x, y, text, col = '#e8c35a', feedback = false) => G.fx.push({ type: 'text', x, y, text, col, feedback, t: 0, dur: 1.4 });
 
+  // ---------------------------------------------------------------- recoil
+  // The gun in her hands is on a damped spring. A shot knocks it back along the barrel (posZ), flips the muzzle up (pitchKick),
+  // rolls it in the hand (rollKick) and throws it a little to one side (yawKick); the spring brings it back, quickly for a
+  // pistol, slowly and heavily for a shotgun. render.js draws the gun wherever the spring has it.
+  const newRecoil = () => ({ posZ: 0, pitchKick: 0, rollKick: 0, yawKick: 0, vZ: 0, vPitch: 0, vRoll: 0, vYaw: 0, stiff: 30, damp: 0.5, punch: 0 });
+  // How far a spring that is struck from rest travels, for each unit of the speed it is given, over its stiffness.
+  const reachOf = z => { const s = Math.sqrt(Math.max(1e-4, 1 - z * z)); return Math.exp((-z / s) * Math.atan2(s, z)); };
+  G.recoil = function (id, ads) {
+    const p = G.player, w = G.WEAPONS[id], c = w && w.rec, r = p.rec || (p.rec = newRecoil());
+    if (!c) return;
+    const k = (ads ? 0.55 : 1) * c.stiff / reachOf(c.damp), side = Math.random() < 0.5 ? -1 : 1; // (down the sights it is 45% tighter)
+    r.stiff = c.stiff; r.damp = c.damp;
+    r.vZ += c.back * k; r.vPitch += c.flip * k * (0.85 + Math.random() * 0.3); r.vRoll += c.roll * k * side * (0.5 + Math.random() * 0.5); r.vYaw += c.yaw * k * (Math.random() * 2 - 1);
+    if (c.punch) r.punch = Math.max(r.punch, c.punch * (ads ? 0.55 : 1));
+  };
+  const SPRUNG = [['posZ', 'vZ'], ['pitchKick', 'vPitch'], ['rollKick', 'vRoll'], ['yawKick', 'vYaw']];
+  function recoilStep(r, dt) { // (worked out exactly, not in small steps: the kick is the same whatever the frame rate)
+    const w = r.stiff, a = r.damp * w, wd = w * Math.sqrt(Math.max(1e-4, 1 - r.damp * r.damp)), e = Math.exp(-a * dt), c = Math.cos(wd * dt), sn = Math.sin(wd * dt);
+    for (const [x, v] of SPRUNG) { const x0 = r[x], v0 = r[v]; r[x] = e * (x0 * c + ((v0 + a * x0) / wd) * sn); r[v] = e * (v0 * c - ((a * v0 + w * w * x0) / wd) * sn); }
+    r.punch *= Math.exp(-dt * 11);
+    if (Math.abs(r.posZ) + Math.abs(r.pitchKick) + Math.abs(r.rollKick) + Math.abs(r.yawKick) < 1e-5 && Math.abs(r.vZ) + Math.abs(r.vPitch) + Math.abs(r.vRoll) + Math.abs(r.vYaw) < 1e-4) { r.posZ = r.pitchKick = r.rollKick = r.yawKick = r.vZ = r.vPitch = r.vRoll = r.vYaw = 0; if (r.punch < 1e-4) r.punch = 0; }
+  }
+  // How wide her shots are going, in radians to either side of where she aims: wider on the move and after quick shots, closer
+  // crouched and closer still down the sights. The crosshair is drawn this wide (hud.js), so it shows what a shot will do.
+  G.spreadNow = function () {
+    const p = G.player, w = p && G.WEAPONS[p.cur];
+    if (!w || w.melee) return 0;
+    return w.spread * (G.aiming ? 0.4 : 1) * (p.moving ? 1.35 : 1) * (p.sneak && !p.air ? 0.8 : 1) * (1 + (p.bloom || 0));
+  };
+
   G.resetWorld = function () {
     const s = G.pois.safehouse;
     G.time = 0; G.fx = []; G.marks = []; G.coins = []; G.coinPreview = null; G.messages = []; G.banner = null; G.heat = 0;
+    G.hitmark = null; G.hitstopT = 0; // (the tick on the crosshair when something is hit, and the instant a blade bites: neither outlives a world)
     G.police = { target: { x: s.x, y: s.y }, unseenT: 0, spawnT: 0 };
     G.stats = { time: 0, alerts: 0, bodies: 0, kills: 0, shots: 0, cops: 0, civs: 0, deaths: 0, earned: 0, maxHeat: 0 };
     G.player = {
@@ -49,7 +88,8 @@
       drag: null, dead: false, car: null, stepT: 0, hurtT: 0, lastHurt: -99, moveAng: Math.PI / 2,
       z: 0, vz: 0, air: false, climb: null, leap: null, fallTop: 0, armed: false, swim: false, pushT: 0, // height of the feet above the street, and how they got there
       up: {}, own: { katana: true, pistol: true }, sil: { pistol: true }, ammo: { pistol: 32, smg: 0, shotgun: 0, rifle: 0 }, mag: { pistol: 8, smg: 0, shotgun: 0, rifle: 0 },
-      cur: 'pistol', cd: 0, reloadT: 0, swingT: 0, swingAng: 0, swingArc: 1, swingR: 42,
+      cur: 'pistol', cd: 0, reloadT: 0, swingT: 0, swingAng: 0, swingArc: 1, swingR: 42, shotAt: -9, shotId: null,
+      cut: null, lunge: null, combo: 0, bloom: 0, rec: newRecoil(), // a cut on its way, the step in behind it, which cut of three; how far her shots have opened up, and how the gun is kicking
     };
     G.spawnWorld(); G.spawnCivs(); G.spawnCars(); G.resetQuests(); G.resetMagic();
     if (G.lampsReset) G.lampsReset(); // any street lamps shot out last time are lit again
@@ -89,12 +129,28 @@
   };
   // A bullet in flight from the muzzle to wherever the shot ends. What happens there — dust, chips and a hole in a wall, or
   // blood — happens when it arrives. o = { quiet, hit: a person, wall: something solid, enemy }
+  // o.own: Tsubaki's shot, which is drawn from the muzzle of the gun in her hands (render.js puts its start there). o.ray: the
+  // way the shot itself went over the ground, where that is not the line it is drawn along: hers go along her line of sight.
   G.bullet = function (x0, y0, h0, x1, y1, h1, o = {}) {
-    const d = Math.hypot(x1 - x0, y1 - y0, h1 - h0) || 1, dx = (x1 - x0) / d, dy = (y1 - y0) / d, fly = d / 2800;
-    G.fx.push({ type: 'bullet', x0, y0, h0, x1, y1, h1, len: d, fly, quiet: o.quiet, t: 0, dur: fly + 0.4, at: fly, fn() {
+    const d = Math.hypot(x1 - x0, y1 - y0, h1 - h0) || 1, dx = o.ray ? o.ray[0] : (x1 - x0) / d, dy = o.ray ? o.ray[1] : (y1 - y0) / d, fly = d / 2800;
+    G.fx.push({ type: 'bullet', x0, y0, h0, x1, y1, h1, len: d, fly, quiet: o.quiet, own: !!o.own, t: 0, dur: fly + 0.4, at: fly, fn() {
       if (o.lamp) return G.lampOut(o.lamp); // into a street lamp: out it goes
-      const vol = heard(x1, y1);
-      if (o.hit) { G.bleed(x1, y1, h1, dx, dy, o.amount || 1, o.floor || 0); if (vol > 0) G.sfx.flesh(0.35 * vol); }
+      const vol = heard(x1, y1), floor = o.floor || 0;
+      if (o.mark) hitMark(o.mark); // one of hers has found someone: the tick on the crosshair, as it lands
+      if (o.hit) {
+        const amount = o.amount || 1;
+        G.bleed(x1, y1, h1, dx, dy, amount, floor);
+        // and out of the far side of them, the way it was going: a fine red mist, and a tight spray of drops
+        G.fx.push({ type: 'puff', x: x1 + dx * 5, y: y1 + dy * 5, h: h1, vx: dx * 44, vy: dy * 44, col: [0.5, 0.03, 0.05], r: 1.4 * amount, t: 0, dur: 0.36 });
+        G.bits(x1 + dx * 4, y1 + dy * 4, h1, Math.round(6 * amount), [0.5, 0.02, 0.05], 110, dx, dy, { r: 0.2, up: 0.2, aim: 1.3, floor });
+        if (vol > 0) G.sfx.flesh(0.35 * vol);
+      }
+      else if (o.ground) { // into the street: dust jumps up, grit is thrown back the way it came
+        G.fx.push({ type: 'spark', x: x1, y: y1, h: h1 + 0.6, t: 0, dur: 0.09 });
+        G.fx.push({ type: 'puff', x: x1, y: y1, h: h1 + 1, vx: -dx * 10, vy: -dy * 10, col: [0.58, 0.57, 0.55], r: 1.9, t: 0, dur: 0.65 });
+        G.bits(x1, y1, h1 + 0.4, 7, [0.42, 0.42, 0.4], 70, -dx, -dy, { r: 0.22, up: 0.9, aim: 0.35, floor: Math.max(0, h1 - 0.5) });
+        if (vol > 0) G.sfx.thud(0.26 * vol);
+      }
       else if (o.wall) {
         // which way the wall faces: back out of it along the shot, and see which edge of its tile the bullet came in through
         const kind = G.tile(Math.floor(x1 / TS), Math.floor(y1 / TS)), solid = (x, y) => { const k = G.tile(Math.floor(x / TS), Math.floor(y / TS)); return (k === T.WALL || k === T.BUILDING || k === T.CONTAINER || k === T.VEND) && h1 < G.topAt(x, y); };
@@ -108,28 +164,81 @@
         }
         if (kind === T.TREE) { G.bits(x1 - dx * 3, y1 - dy * 3, h1, 5, [0.24, 0.17, 0.1], 55, -dx, -dy, { r: 0.24, floor: o.floor || 0 }); if (vol > 0) G.sfx.thud(0.25 * vol); return; } // into a tree: splinters, and no neat hole
         G.mark({ type: 'hole', x: px, y: py, h: h1, nx, ny });
-        G.fx.push({ type: 'spark', x: px + nx * 1.5, y: py + ny * 1.5, h: h1, t: 0, dur: 0.1 });
+        // a hard bright spark, dust — a cloud that hangs and a jet straight back out of the hole — chips of the wall, and
+        // always a few glowing flecks of the bullet itself
+        G.fx.push({ type: 'spark', x: px + nx * 1.5, y: py + ny * 1.5, h: h1, big: 1.7, t: 0, dur: 0.13 });
         G.fx.push({ type: 'puff', x: px + nx * 2, y: py + ny * 2, h: h1, vx: nx * 16, vy: ny * 16, col: [0.6, 0.59, 0.56], r: 2.2, t: 0, dur: 0.7 });
-        G.bits(px + nx, py + ny, h1, 5, [0.5, 0.49, 0.46], 60, nx, ny, { r: 0.24, floor: o.floor || 0 });
-        if (Math.random() < 0.3) { G.bits(px + nx, py + ny, h1, 3, [1, 0.75, 0.35], 120, nx, ny, { r: 0.14, em: 5, floor: o.floor || 0 }); if (vol > 0) G.sfx.ricochet(0.3 * vol); }
+        G.fx.push({ type: 'puff', x: px + nx * 3, y: py + ny * 3, h: h1 + 0.5, vx: nx * 40, vy: ny * 40, col: [0.68, 0.66, 0.62], r: 1.2, t: 0, dur: 0.42 });
+        G.bits(px + nx, py + ny, h1, 9, [0.5, 0.49, 0.46], 72, nx, ny, { r: 0.26, floor });
+        G.bits(px + nx, py + ny, h1, 4, [1, 0.78, 0.38], 130, nx, ny, { r: 0.13, em: 5, floor });
+        if (Math.random() < 0.3) { G.bits(px + nx, py + ny, h1, 3, [1, 0.75, 0.35], 120, nx, ny, { r: 0.14, em: 5, floor }); if (vol > 0) G.sfx.ricochet(0.3 * vol); }
         else if (vol > 0) G.sfx.thud(0.3 * vol);
       }
     } });
   };
+  // Something of hers has hit someone: a tick on the crosshair (hud.js draws it for a moment) and one in the ear. A kill outranks
+  // a head shot, and that a body hit, where several land together (a shotgun's pellets do).
+  const RANK = { body: 1, head: 2, kill: 3 };
+  function hitMark(kind) {
+    const m = G.hitmark;
+    if (m && G.time - m.at < 0.08 && RANK[m.kind] >= RANK[kind]) return;
+    G.hitmark = { at: G.time, kind }; G.sfx.hit(kind);
+  }
+  // ---------------------------------------------------------------- the blade
+  // A cut is not instant: the blade has to come round. It lands part of the way through its arc (w.hitAt seconds after the swing
+  // begins, which is when render.js has the blade crossing what is in front of her) on whoever is within its reach then. Three
+  // in quick succession run together: down across, back across level, and a heavy one straight down to finish, which reaches
+  // further, throws them back, and takes longer to recover from. Wait too long and the next one is the first again.
+  // (cd, reach, arc: against the blade's own; to: which way the blade is travelling as it lands, round from the way she
+  // faces; roll: which way the view tips with it.)
+  const CUT3 = [
+    { cd: 0.8, reach: 1, arc: 1, to: -1.2, roll: 1 },
+    { cd: 0.8, reach: 1, arc: 1.1, to: 1.2, roll: -1 },
+    { cd: 1.4, reach: 1.18, arc: 0.8, to: 0, roll: 0, heavy: true },
+  ];
+  G.COMBO_GAP = 0.45; // how long after a cut could be followed the next one still belongs to it
   function swing(w) {
-    const p = G.player, drop = airTarget();
-    p.swingAt = G.time; p.swingN = (p.swingN || 0) + 1; p.swingId = w === G.WEAPONS.odachi ? 'odachi' : 'katana'; // for the animation: when, which cut in the sequence, which blade
-    if (drop) { p.leap = { x0: p.x, y0: p.y, z0: p.z, n: drop, t: 0, dur: 0.3 + Math.min(0.35, p.z / 500) }; p.cd = 0.8; G.sfx.swing(); return; }
-    p.cd = w.cd; p.swingT = 0.18; p.swingAng = p.ang; p.swingArc = w.arc; p.swingR = w.range; G.sfx.swing();
+    const p = G.player, drop = airTarget(), id = w === G.WEAPONS.odachi ? 'odachi' : 'katana';
+    const flows = !drop && p.combo < 2 && p.swingId === id && p.swingCutN === p.swingN && G.time - p.swingAt < (p.swingCd || 0) + G.COMBO_GAP;
+    p.swingAt = G.time; p.swingN = (p.swingN || 0) + 1; p.swingId = id; // for the animation: when, which swing it is, which blade
+    if (drop) { p.combo = 0; p.cut = p.lunge = null; p.leap = { x0: p.x, y0: p.y, z0: p.z, n: drop, t: 0, dur: 0.3 + Math.min(0.35, p.z / 500) }; p.cd = 0.8; G.sfx.swing(); return; }
+    const n = p.combo = flows ? p.combo + 1 : 0, S = CUT3[n];
+    p.swingCut = n; p.swingCutN = p.swingN; // (which of the three cuts this swing is: render.js draws that one)
+    p.cd = p.swingCd = w.cd * S.cd; p.swingT = 0.18; p.swingAng = p.ang; p.swingArc = w.arc * S.arc; p.swingR = w.range * S.reach; G.sfx.swing(!!S.heavy);
+    p.cut = { at: G.time + w.hitAt, id, n };
+    if (G.swingRoll) G.swingRoll(S.roll, !!S.heavy);
+    // A step in behind it, toward the nearest of anyone in front of her within 56 units: far enough to bring the blade to them.
+    let near = null, nd = 56;
+    if (p.z <= 24) for (const m of G.npcs) {
+      if (m.dead) continue;
+      const d = dist(m, p);
+      if (d < nd && Math.abs(G.angDiff(Math.atan2(m.y - p.y, m.x - p.x), p.ang)) < 0.9 && G.los(p.x, p.y, m.x, m.y)) { nd = d; near = m; }
+    }
+    const step = near ? Math.min(S.heavy ? 24 : 18, nd - 24) : 0;
+    p.lunge = step > 0.5 ? { n: near, left: step, v: step / (w.hitAt * 0.85) } : null;
+  }
+  // The blade arrives. Whoever is in reach of it and in front of her is cut down — a clean cut is always fatal — and thrown
+  // the way it was going; the world holds its breath for an instant, and the hot edge throws sparks along the line of the cut.
+  function cutLands(c) {
+    const p = G.player, w = G.WEAPONS[c.id], S = CUT3[c.n], range = w.range * S.reach, arc = w.arc * S.arc, HS = G.HS;
     if (p.z > 24) return; // nobody up here to cut
+    const ca = p.ang + S.to, bx = Math.cos(ca), by = Math.sin(ca), fx = Math.cos(p.ang), fy = Math.sin(p.ang);
+    let cut = 0;
     for (const n of G.npcs.slice()) {
       if (n.dead) continue;
       const d = dist(n, p);
-      if (d > w.range || (d > 14 && Math.abs(G.angDiff(Math.atan2(n.y - p.y, n.x - p.x), p.ang)) > w.arc) || !G.los(p.x, p.y, n.x, n.y)) continue;
-      G.kill(n); // a clean cut is always fatal
-      const side = p.swingN % 2 ? 1 : -1, ca = p.ang + side * 1.2; // blood goes the way the blade was travelling
-      G.bleed(n.x, n.y, 21 * G.HS, Math.cos(ca), Math.sin(ca), 1.6); G.sfx.cut(); p.bloodAt = G.time;
+      if (d > range || (d > 14 && Math.abs(G.angDiff(Math.atan2(n.y - p.y, n.x - p.x), p.ang)) > arc) || !G.los(p.x, p.y, n.x, n.y)) continue;
+      const px = bx * 0.6 + fx * 0.8, py = by * 0.6 + fy * 0.8, pl = Math.hypot(px, py) || 1; // thrown along the cut, and away from her
+      G.kill(n, { push: [px / pl, py / pl, S.heavy ? 24 : 12] });
+      G.bleed(n.x, n.y, 21 * HS, bx, by, S.heavy ? 2.1 : 1.6); // blood goes the way the blade was travelling
+      G.bits(n.x - bx * 4, n.y - by * 4, (S.heavy ? 25 : 20) * HS, S.heavy ? 16 : 11, [1, 0.5, 0.1], 150, bx, by, { r: 0.13, em: 6, up: S.heavy ? 0.1 : 0.4, aim: 0.9 });
+      G.bits(n.x, n.y, 21 * HS, 5, [1, 0.88, 0.55], 95, bx, by, { r: 0.1, em: 8, up: 0.6, aim: 0.5 });
+      cut++;
     }
+    if (cut) { p.bloodAt = G.time; G.sfx.cut(!!S.heavy); G.hitstopT = S.heavy ? 0.06 : 0.04; hitMark('kill'); G.kick(S.heavy ? 0.03 : 0.014); return; }
+    // nobody there, but a wall is: the edge scores it and throws a few sparks back
+    const d = G.rayDist(p.x, p.y, p.ang, range * 0.8);
+    if (d < range * 0.8 - 0.5) { const x = p.x + fx * (d - 1.5), y = p.y + fy * (d - 1.5); G.bits(x, y, 19 * HS, 7, [1, 0.6, 0.18], 110, bx - fx, by - fy, { r: 0.12, em: 6, up: 0.4, aim: 0.6 }); G.fx.push({ type: 'spark', x, y, h: 19 * HS, t: 0, dur: 0.1 }); G.sfx.ricochet(0.12); }
   }
   // ---------------------------------------------------------------- takedowns
   // Someone you could take by hand, silently: a guard, a policeman or a target within arm's reach and in front of you, who is
@@ -187,52 +296,71 @@
     if (w.melee) { if (first) swing(w); return; }
     if (!w.auto && !first) return;
     if (p.mag[id] <= 0) { if (first) { if (p.ammo[id] > 0) G.actReload(); else { G.sfx.empty(); G.msg('Out of ammunition.', 1.2); } } return; }
-    p.mag[id]--; p.cd = w.cd; G.stats.shots++;
-    const quiet = !!p.sil[id], base = Math.atan2(wy - p.y, wx - p.x), spread = w.spread * (G.aiming ? 0.4 : 1) * (p.moving ? 1.35 : 1);
-    quiet ? G.sfx.shot() : G.sfx.loudShot();
-    // One ray for cover, hit height and tracer. Ignore animation bob when
-    // testing the head band so the same pitch at rest gives the same hit.
-    const fpv = G.cam?.fpOn, crouched = p.sneak && !p.air;
+    p.mag[id]--; p.cd = w.cd; p.shotAt = G.time; p.shotId = id; G.stats.shots++;
+    const quiet = !!p.sil[id], base = Math.atan2(wy - p.y, wx - p.x), spread = G.spreadNow();
+    quiet ? G.sfx.shot(id) : G.sfx.loudShot(id);
+    // One ray decides everything a shot does: who it hits and where, what cover stops it, the wall, lamp or ground it ends on.
+    // Through her own eyes that ray is the line of sight: it starts at the eye and runs through the crosshair, so a shot lands
+    // on whatever the crosshair is on, at any range. (The camera as it was last drawn: that is the picture she fired at.)
+    // Seen from behind it is level, from her chest along the line the crosshair lies on (G.aimPoint).
+    const C = G.cam, fpv = !!(C && C.fpOn && C.bas && C.eye), crouched = p.sneak && !p.air;
     const h0 = p.z + (crouched ? 16 + 9 * (p.peek || 0) : 24) * G.HS;
-    const tilt = fpv ? Math.tan(G.cam.pitch || 0) : 0;
+    const ox = fpv ? C.eye[0] : p.x, oy = fpv ? C.eye[2] : p.y, oh = fpv ? C.eye[1] : h0;
+    const muzzle = fpv ? G.fpMuzzle : null; // [x, height, y] of the gun in her hands, where there is one to be seen
     let called = false;
     for (let i = 0; i < (w.pellets || 1); i++) {
-      const ang = base + (Math.random() - 0.5) * 2 * spread, cx = Math.cos(ang), cy = Math.sin(ang);
-      let hit = null, far = w.range, h1 = h0, head = false;
+      let ang, cx, cy, slope = 0; // which way it goes over the ground, and how much it climbs for each unit of that
+      if (fpv) { // spread is to either side and up and down of the line of sight, mostly near it
+        const B = C.bas, sr = (Math.random() + Math.random() - 1) * spread, su = (Math.random() + Math.random() - 1) * spread;
+        const dx = B.f[0] + B.r[0] * sr + B.u[0] * su, dh = B.f[1] + B.r[1] * sr + B.u[1] * su, dy = B.f[2] + B.r[2] * sr + B.u[2] * su, l = Math.hypot(dx, dy) || 1e-6;
+        cx = dx / l; cy = dy / l; slope = dh / l; ang = Math.atan2(cy, cx);
+      } else { ang = base + (Math.random() - 0.5) * 2 * spread; cx = Math.cos(ang); cy = Math.sin(ang); }
+      let hit = null, far = w.range, h1 = oh, head = false;
       for (const n of G.npcs) {
         if (n.dead) continue;
-        const dx = n.x - p.x, dy = n.y - p.y, t = dx * cx + dy * cy;
+        const dx = n.x - ox, dy = n.y - oy, t = dx * cx + dy * cy;
         if (t <= 0 || t >= far || Math.abs(dx * cy - dy * cx) >= 11) continue;
-        const at = fpv ? h0 - tilt * t : 20 * G.HS;
+        const at = fpv ? oh + slope * t : 20 * G.HS; // how high the shot is as it reaches them
         if (at < 0 || at > 29 * G.HS) continue;
-        const x = p.x + t * cx, y = p.y + t * cy;
-        if (!G.los3(p.x, p.y, h0, x, y, at) || G.carHides(p.x, p.y, h0, x, y, at)) continue;
+        const x = ox + t * cx, y = oy + t * cy;
+        if (!G.los3(ox, oy, oh, x, y, at) || G.carHides(ox, oy, oh, x, y, at)) continue;
         far = t; hit = n; h1 = at; head = fpv && at >= 21 * G.HS;
       }
-      let wall = false, lamp = null;
+      let wall = false, lamp = null, ground = false;
       if (!hit && !fpv) {
-        far = G.rayDist3(p.x, p.y, h0, ang, w.range); wall = far < w.range;
+        far = G.rayDist3(ox, oy, oh, ang, w.range); wall = far < w.range;
       }
       if (!hit && fpv) {
-        far = G.rayDistS(p.x, p.y, h0, ang, -tilt, w.range); h1 = h0 - tilt * far; wall = far < w.range;
-        if (h1 <= 0.5) { h1 = 0.5; wall = false; }
-        const L = G.lampHit(p.x, p.y, h0, cx, cy, -tilt, far);
-        if (L) { far = L.t; h1 = L.h; wall = false; lamp = L.lamp; }
+        far = G.rayDistS(ox, oy, oh, ang, slope, w.range); h1 = oh + slope * far; wall = far < w.range;
+        if (h1 <= 0.5) { if (slope < 0) far = Math.min(far, (oh - 0.5) / -slope); h1 = 0.5; wall = false; ground = far < w.range; } // into the street: it ends where the line of sight comes down to it
+        const L = G.lampHit(ox, oy, oh, cx, cy, slope, far);
+        if (L) { far = L.t; h1 = L.h; wall = ground = false; lamp = L.lamp; }
       }
-      const ex = p.x + cx * far, ey = p.y + cy * far;
-      G.bullet(p.x + cx * 15 * G.HS, p.y + cy * 15 * G.HS, h0, ex, ey, h1, { quiet, hit: !!hit, wall, lamp, amount: head || w.dmg > 60 ? 1.5 : 0.8, floor: hit ? 0 : p.z > 20 ? p.z : 0 });
-      if (hit) G.damage(hit, w.dmg * (head ? 2.2 : 1));
+      const ex = ox + cx * far, ey = oy + cy * far;
+      // what is seen of it leaves the gun and goes straight to that same spot
+      const end = { quiet, hit: !!hit, wall, lamp, ground, own: true, ray: [cx, cy], amount: head || w.dmg > 60 ? 1.5 : 0.8, floor: hit ? 0 : p.z > 20 ? p.z : 0 };
+      G.bullet(muzzle ? muzzle[0] : p.x + cx * 15 * G.HS, muzzle ? muzzle[2] : p.y + cy * 15 * G.HS, muzzle ? muzzle[1] : h0, ex, ey, h1, end);
+      if (hit) { // it shows on them: they are jolted the way it was going, and a heavy one puts them off their aim, or throws them back dead
+        G.damage(hit, w.dmg * (head ? 2.2 : 1), { dx: cx, dy: cy, heavy: !!w.heavy || head, push: w.shove });
+        end.mark = hit.dead ? 'kill' : head ? 'head' : 'body';
+      }
       if (head && !called) { called = true; floatText(hit.x, hit.y, 'HEADSHOT', '#ff2a4b', true); G.sfx.ping(1.25); }
     }
+    const bore = (muzzle && G.fpBarrelDir) || null, port = fpv ? G.fpEject : null; // the way the barrel points, and where the gun throws its cases out
     { // the spent case: thrown out to the right, it bounces once and stays where it comes to rest
-      const shell = id === 'shotgun', vx = -Math.sin(base) * 38 + (Math.random() - 0.5) * 18, vy = Math.cos(base) * 38 + (Math.random() - 0.5) * 18, vh = 62 + Math.random() * 34, fpv = G.cam && G.cam.fpOn, x = p.x + Math.cos(base) * (fpv ? 13 : 8) - Math.sin(base) * (fpv ? 3 : 0), y = p.y + Math.sin(base) * (fpv ? 13 : 8) + Math.cos(base) * (fpv ? 3 : 0), h = h0 - (fpv ? 4 : 1) - p.z;
+      const shell = id === 'shotgun', rx = fpv ? C.bas.r[0] : -Math.sin(base), ry = fpv ? C.bas.r[2] : Math.cos(base);
+      const vx = rx * 38 + (Math.random() - 0.5) * 18, vy = ry * 38 + (Math.random() - 0.5) * 18, vh = 62 + Math.random() * 34;
+      const x = port ? port[0] : p.x + Math.cos(base) * (fpv ? 13 : 8) - Math.sin(base) * (fpv ? 3 : 0), y = port ? port[2] : p.y + Math.sin(base) * (fpv ? 13 : 8) + Math.cos(base) * (fpv ? 3 : 0), h = Math.max(0.3, port ? port[1] - p.z : h0 - (fpv ? 4 : 1) - p.z);
       const t1 = (vh + Math.sqrt(vh * vh + 4 * 330 * h)) / 660, v2 = (2 * 330 * t1 - vh) * 0.32, t2 = v2 / 330, spin = Math.random() * TAU;
       G.fx.push({ type: 'casing', x, y, h, base: p.z, vx, vy, vh, t1, v2, shell, spin, t: 0, dur: t1 + t2, at: t1 + t2 - 0.001, fn(f) { G.mark({ type: 'case', x: x + vx * (t1 + t2 * 0.45), y: y + vy * (t1 + t2 * 0.45), h: f.base, a: spin, shell }); } });
       G.sfx.casing(t1, shell ? 0.07 : 0.1, shell ? 0.35 : 1);
     }
-    G.kick(w.kick * (G.aiming ? 0.7 : 1));
-    G.fx.push({ type: 'flash', x: p.x + Math.cos(base) * (quiet ? 21 : 17) * G.HS, y: p.y + Math.sin(base) * (quiet ? 21 : 17) * G.HS, h: h0, ang: base, quiet, own: true, big: id === 'shotgun' || id === 'rifle', t: 0, dur: quiet ? 0.04 : 0.06 });
-    G.fx.push({ type: 'puff', x: p.x + Math.cos(base) * 19 * G.HS, y: p.y + Math.sin(base) * 19 * G.HS, h: h0, vx: Math.cos(base) * 14, vy: Math.sin(base) * 14, col: [0.72, 0.73, 0.76], r: quiet ? 1.1 : 2, t: 0, dur: quiet ? 0.5 : 0.9 });
+    G.recoil(id, G.aiming); G.kick(w.kick * (G.aiming ? 0.7 : 1)); // the gun jumps in her hands, and the view with it
+    p.bloom = Math.min(1.2, (p.bloom || 0) + (w.bloom || 0));    // and the next one, if it comes at once, goes wider
+    // the flash and the smoke come out of the muzzle too (close to the eye the smoke is kept small, and it is soon gone)
+    G.fx.push({ type: 'flash', x: muzzle ? muzzle[0] : p.x + Math.cos(base) * (quiet ? 21 : 17) * G.HS, y: muzzle ? muzzle[2] : p.y + Math.sin(base) * (quiet ? 21 : 17) * G.HS, h: muzzle ? muzzle[1] : h0, ang: base, quiet, own: true, big: id === 'shotgun' || id === 'rifle', t: 0, dur: quiet ? 0.04 : 0.06 });
+    if (bore) G.fx.push({ type: 'puff', x: muzzle[0] + bore[0] * 1.2, y: muzzle[2] + bore[2] * 1.2, h: muzzle[1] + bore[1] * 1.2, vx: bore[0] * 22, vy: bore[2] * 22, col: [0.72, 0.73, 0.76], r: quiet ? 0.4 : 0.75, t: 0, dur: quiet ? 0.35 : 0.6 });
+    else G.fx.push({ type: 'puff', x: p.x + Math.cos(base) * 19 * G.HS, y: p.y + Math.sin(base) * 19 * G.HS, h: h0, vx: Math.cos(base) * 14, vy: Math.sin(base) * 14, col: [0.72, 0.73, 0.76], r: quiet ? 1.1 : 2, t: 0, dur: quiet ? 0.5 : 0.9 });
     if (!quiet) G.gunshotHeard(p.x, p.y, w.noise);
     G.noise(p.x, p.y, quiet ? w.silNoise : Math.min(w.noise, 380));
     if (p.mag[id] <= 0 && p.ammo[id] > 0) G.actReload();
@@ -263,6 +391,7 @@
       p.hp = 0; p.dead = true;
       for (const n of G.npcs) n.tagged = false;
       p.tagging = p.took = G.coinPreview = null;
+      p.cut = p.lunge = null; p.combo = 0; G.hitstopT = 0; // (a cut that had not landed never does)
       p.peek = G.focusT = 0;
       p.drag = null; p.climb = null; p.leap = null; p.z = 0; if (p.car) { p.car.mode = 'parked'; p.car.speed = 0; p.car = null; } G.playerDied(); }
   };
@@ -484,15 +613,23 @@
     const p = G.player;
     if (p.dead) return;
     p.hurtT = Math.max(0, p.hurtT - dt); p.cd = Math.max(0, p.cd - dt); p.swingT = Math.max(0, p.swingT - dt);
+    recoilStep(p.rec || (p.rec = newRecoil()), dt);
+    p.bloom = (p.bloom || 0) * Math.exp(-dt * 3); if (p.bloom < 0.002) p.bloom = 0; // her aim closes up again when she stops firing
     if (p.hp < 35 && G.time - p.lastHurt > 6) p.hp = Math.min(35, p.hp + 4 * dt); // catch your breath
     if (p.reloadT > 0) {
       p.reloadT -= dt;
       if (p.reloadT <= 0) { const w = G.WEAPONS[p.cur], n = Math.min(w.mag - p.mag[p.cur], p.ammo[p.cur]); p.mag[p.cur] += n; p.ammo[p.cur] -= n; }
     }
-    if (p.car) { p.x = p.car.x; p.y = p.car.y; p.ang = p.car.ang; p.moving = Math.abs(p.car.speed) > 10; p.sneak = false; p.inBush = false; p.light = 1; p.z = 0; p.air = false; p.climb = null; p.peek = 0; p.took = null; }
+    if (p.car) { p.x = p.car.x; p.y = p.car.y; p.ang = p.car.ang; p.moving = Math.abs(p.car.speed) > 10; p.sneak = false; p.inBush = false; p.light = 1; p.z = 0; p.air = false; p.climb = null; p.peek = 0; p.took = null; p.cut = p.lunge = null; }
     else {
       onFoot(dt, inp);
       if (p.dead) return;
+      if (p.climb || p.leap || p.swim) p.cut = p.lunge = null; // a cut that was on its way is abandoned
+      if (p.lunge) { // the step in behind a cut: toward them, as far as it takes and no nearer than arm's length
+        const L = p.lunge, n = L.n, s = Math.min(L.left, L.v * dt, Math.max(0, dist(n, p) - 22)), a = Math.atan2(n.y - p.y, n.x - p.x), x = p.x + Math.cos(a) * s, y = p.y + Math.sin(a) * s;
+        if (s > 0 && G.free(x, y, p.r)) { p.x = x; p.y = y; }
+        if ((L.left -= L.v * dt) <= 0 || s <= 0) p.lunge = null;
+      }
       if (G.aiming && !p.swim) p.armed = true; // aiming draws
       { // crouched behind cover and aiming: she comes up just far enough to see and shoot over it, and sinks back when the aim is dropped
         const want = p.sneak && p.cover && G.aiming && !p.swim && !p.climb && !p.air ? 1 : 0;
@@ -504,6 +641,7 @@
         else if (inp.hold && since > 0.3 && dist(n, p) < 48) drag(p, n);
       }
       p.ang = Math.atan2(inp.aimY - p.y, inp.aimX - p.x);
+      if (p.cut && G.time >= p.cut.at) { const c = p.cut; p.cut = null; cutLands(c); } // the blade has come round
       p.inBush = p.z < 6 && G.tileAt(p.x, p.y) === T.BUSH;
       { const beam = p.z < 30 ? G.torchAt(p.x, p.y) : 0, lamp = G.lightAt(p.x, p.y); p.beam = beam > lamp && beam > 0.15; p.light = Math.max(lamp, beam); } // lamps, signs, and any torch pointed at you
       if (inp.fire) G.actAttack(inp.aimX, inp.aimY, false);
@@ -553,6 +691,7 @@
   }
 
   G.updateWorld = function (dt, inp) {
+    if (G.hitstopT > 0) { G.hitstopT = Math.max(0, G.hitstopT - dt); dt *= 0.12; } // a blade has just bitten: for an instant everything all but stops
     G.time += dt; G.stats.time += dt;
     G.updateCars(dt, inp);
     updatePlayer(dt, inp);
@@ -564,6 +703,11 @@
     G.focusT = Math.max(0, G.focusT - dt); G.focusCd = Math.max(0, G.focusCd - dt);
     for (const c of G.coins) { c.t += dt; if (c.t >= c.dur && !c.done) { c.done = true; G.sfx.coin(); G.noise(c.x1, c.y1, 200); } }
     G.coins = G.coins.filter(c => c.t < c.dur + 4);
+    for (const b of G.bodies) if (b.kb) { // thrown back by what killed them: they slide to a stop, or against something
+      const k = b.kb, x = b.x + k.vx * dt, y = b.y + k.vy * dt, slow = Math.exp(-dt * 9);
+      if (G.player.drag !== b && G.free(x, y, 6)) { b.x = x; b.y = y; k.vx *= slow; k.vy *= slow; } else k.vx = k.vy = 0;
+      if (Math.hypot(k.vx, k.vy) < 8) { b.kb = null; b.hidden = G.isHideSpot(b.x, b.y); }
+    }
     for (const f of G.fx) { f.t += dt; if (f.at !== undefined && f.t >= f.at) { f.at = undefined; f.fn(f); } } // some effects do something part-way through: a bullet arriving, a case coming to rest
     G.fx = G.fx.filter(f => f.t < f.dur);
     for (const m of G.messages) m.t -= dt;

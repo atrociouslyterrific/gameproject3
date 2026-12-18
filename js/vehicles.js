@@ -168,12 +168,14 @@
   };
 
   // ---------------------------------------------------------------- police cars
-  G.spawnPoliceCar = function () {
+  // scene: sent to look at a place somebody rang about, with nobody wanted for it (G.tipOff). Otherwise they are after her.
+  G.spawnPoliceCar = function (scene) {
     const p = G.player, cands = G.nodes.filter(n => { const d = dist(n, p); return d > 620 && d < 1500; });
     const n = cands.length ? pick(cands) : G.nodes.reduce((b, k) => (dist(k, p) > dist(b, p) ? k : b));
     const c = makeCar('police', n.x, n.y, 0, 'police');
-    c.cops = 2; c.siren = true; c.routeT = 0; c.temp = true;
+    c.cops = 2; c.siren = true; c.routeT = 0; c.temp = true; c.scene = scene || null;
     G.cars.push(c);
+    return c;
   };
   function route(c, t) { // intersections toward the target, then along the last road as close as it gets
     const a = G.nearestNode(c.x, c.y), b = G.nearestNode(t.x, t.y), pts = G.nodePath(a, b).map(n => ({ x: n.x, y: n.y }));
@@ -188,15 +190,20 @@
     c.wps = pts;
   }
   function drivePolice(c, dt) {
-    const p = G.player, P = G.police, dp = dist(c, p);
-    if (G.heat <= 0) { c.mode = 'leave'; c.siren = false; route(c, G.nodes.reduce((b, k) => (dist(k, p) > dist(b, p) ? k : b))); return; }
-    if (dp < 300 && !p.inBush && G.los(c.x, c.y, p.x, p.y)) { P.unseenT = 0; P.target = { x: p.x, y: p.y }; }
+    const p = G.player, P = G.police, dp = dist(c, p), hunt = G.heat > 0;
+    if (!hunt && !c.scene) { c.mode = 'leave'; c.siren = false; route(c, G.nodes.reduce((b, k) => (dist(k, p) > dist(b, p) ? k : b))); return; }
+    if (hunt) c.scene = null; // (whatever they were coming to look at, it is her they want now)
+    const to = hunt ? P.target : c.scene;
+    if (hunt && dp < 300 && !p.inBush && G.los(c.x, c.y, p.x, p.y)) { P.unseenT = 0; P.target = { x: p.x, y: p.y }; c.saw = true; } // (the men in it have seen her: witnesses, once they are out — and while they are in it, G.updatePolice)
     c.routeT -= dt;
-    if (c.routeT <= 0) { c.routeT = 1.2; route(c, P.target); }
-    const done = rail(c, dt, 250) || dist(c, P.target) < 150 || dp < 120;
-    if (done && (!p.car || Math.abs(p.car.speed) < 80 || dp > 420)) { // officers get out
-      for (const q of sideSpots(c).slice(0, c.cops)) { const cop = G.spawnCop(q.x, q.y); cop.ang = Math.atan2(p.y - q.y, p.x - q.x); }
-      c.mode = 'parked'; c.cops = 0; c.speed = 0;
+    if (c.routeT <= 0) { c.routeT = 1.2; route(c, to); }
+    const done = rail(c, dt, 250) || dist(c, to) < 150 || (hunt && dp < 120);
+    if (done && (!hunt || !p.car || Math.abs(p.car.speed) < 80 || dp > 420)) { // officers get out
+      for (const q of sideSpots(c).slice(0, c.cops)) {
+        const cop = G.spawnCop(q.x, q.y); cop.ang = Math.atan2(to.y - q.y, to.x - q.x);
+        if (!hunt) G.npcSearch(cop, to.x, to.y, 10); else { cop.ang = Math.atan2(p.y - q.y, p.x - q.x); if (c.saw) G.witness(cop); } // to look the place over; or after her
+      }
+      c.mode = 'parked'; c.cops = 0; c.speed = 0; c.scene = null;
     }
   }
   G.clearPolice = function () {

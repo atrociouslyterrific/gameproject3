@@ -29,12 +29,13 @@
   }
   function freshCiv(n, pos) {
     pos = G.npcSpot(pos);
+    { const i = G.witnesses.indexOf(n); if (i >= 0) G.witnesses[i] = n.dead ? { dead: true } : { away: true }; } // whoever this was has gone off down the road, and is a witness still: only not one she can find. (Or was dead, and still is.)
     const tier=sample(['entropism','entropism','kitsch','kitsch','neokitsch']);
     delete n._look; delete n._fit;
     const d = D4[Math.floor(Math.random() * 4)];
     return Object.assign(n, G.makeNpc('civ', pos.x, pos.y, {
       r: 8, state: 'walk', dx: d[0], dy: d[1], tx: pos.x, ty: pos.y, speed: 26 + Math.random() * 10,
-      offx: (Math.random() - 0.5) * 16, offy: (Math.random() - 0.5) * 16, panicT: 0, calmT: 0, scanT: Math.random(), threat: null,
+      offx: (Math.random() - 0.5) * 16, offy: (Math.random() - 0.5) * 16, panicT: 0, calmT: 0, scanT: Math.random(), threat: null, call: null,
       look: { tier, shirt:sample(SHIRTS[tier]), hair:sample(HAIR[tier]) },
     }));
   }
@@ -61,20 +62,28 @@
     n.tx = dest.x; n.ty = dest.y;
   }
 
+  // Someone runs from (x, y). witness: what, if anything, they will ring the police about (n.call, and n.panicT until they
+  // get through). [min, add]: they saw her do it and will say so — how bad it was, for G.report. 'anon': they saw or heard
+  // something and not who did it, and can only say where. Nothing: they just run. (true is [1, 1].)
   G.panic = function (n, x, y, witness) {
     if (n.dead) return;
     if (n.state !== 'flee') { n.bark = '!'; n.barkT = 1.2; n.calmT = 8 + Math.random() * 4; }
     n.state = 'flee'; n.threat = { x, y }; n.path = null;
-    if (witness && n.panicT <= 0) n.panicT = 2.2 + Math.random() * 1.2; // seconds until they get through to the police
+    if (!witness) return;
+    if (witness === true) witness = [1, 1];
+    if (n.panicT <= 0) { n.panicT = 2.2 + Math.random() * 1.2; n.call = witness; } // seconds until they get through to the police
+    else if (Array.isArray(witness) && !(Array.isArray(n.call) && n.call[0] >= witness[0])) n.call = witness; // on the telephone already, and now with more to say
   };
-  // An unsuppressed gunshot: everyone in earshot runs, and somebody calls it in.
+  // An unsuppressed gunshot: everyone in earshot runs, and somebody calls it in — one who can see her with the gun in her
+  // hand, if anyone can, and then it is her they describe. If nobody can, all the police hear is where the shots were.
   G.gunshotHeard = function (x, y, r) {
-    let first = true;
+    let caller = null, saw = false;
     for (const n of G.npcs) {
       if (n.dead || Math.hypot(n.x - x, n.y - y) > r) continue;
-      if (n.kind === 'civ') { G.panic(n, x, y, first); first = false; }
-      else if (n.kind === 'cop' && n.post && G.heat < 1) G.report(1, 0, x, y);
+      if (n.kind === 'civ') { const k = G.identifies(n); if (!caller || (k && !saw)) { caller = n; saw = k; } G.panic(n, x, y); }
+      else if (n.kind === 'cop' && n.post && G.heat < 1 && G.identifies(n)) G.report(1, 0, x, y, n);
     }
+    if (caller) G.panic(caller, x, y, saw ? [1, 1] : 'anon');
   };
 
   // About to step off the kerb onto a crossing: wait if the traffic across it has the green.
@@ -94,10 +103,11 @@
       n.scanT -= dt;
       if (n.scanT <= 0) { // notice bodies lying in the open
         n.scanT = 0.4;
-        if (p.armed && !p.car && !p.inBush && !p.dead && (p.z || 0) < 30 && dist(n, p) < 105 && G.los(n.x, n.y, p.x, p.y)) { G.panic(n, p.x, p.y, Math.random() < 0.3); return; } // a drawn weapon clears the pavement, and some will ring the police
+        if ((p.armed || p.drag) && !p.car && !p.inBush && !p.dead && !(G.magic && G.magic.veil > 0) && (p.z || 0) < 30 && dist(n, p) < 105 && G.los(n.x, n.y, p.x, p.y)) { G.panic(n, p.x, p.y, !!p.drag || Math.random() < 0.3); return; } // a drawn weapon clears the pavement, and some will ring the police; a body by the arms, and they all will
         for (const b of G.bodies) {
           if (b.found || b.hidden || b === p.drag || dist(b, n) > 130 || dist(b, n) > G.bodyRange(b) || !G.los(n.x, n.y, b.x, b.y)) continue;
-          b.found = true; G.stats.bodies++; G.msg('A passer-by found a body.'); G.panic(n, b.x, b.y, true);
+          const caught = G.overBody(n, b); // a body is a body: it is hers only if she is standing over it
+          b.found = true; G.stats.bodies++; G.msg(caught ? 'A passer-by found a body, and you beside it.' : 'A passer-by found a body.'); G.panic(n, b.x, b.y, caught ? [1, 1] : 'anon');
           return;
         }
       }
@@ -108,7 +118,10 @@
       n.calmT -= dt;
       if (n.panicT > 0) {
         n.panicT -= dt;
-        if (n.panicT <= 0) { G.report(1, 1, n.threat.x, n.threat.y); n.bark = '110'; n.barkT = 1.6; }
+        if (n.panicT <= 0) { // through to the police: with her description, or with nothing but an address
+          const c = n.call; n.call = null; n.bark = '110'; n.barkT = 1.6;
+          if (Array.isArray(c)) G.report(c[0], c[1], n.threat.x, n.threat.y, n); else G.tipOff(n.threat.x, n.threat.y);
+        }
       }
       const away = Math.atan2(n.y - n.threat.y, n.x - n.threat.x);
       for (const o of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]) { // steer away from the threat, sliding round obstacles
@@ -134,9 +147,12 @@
   const evadeLimit = () => 14 + G.heat * 3;
   G.evadeFrac = () => Math.min(1, G.police.unseenT / evadeLimit());
 
-  // Raise heat to at least `min`, or by `add` if it is already there.
-  G.report = function (min, add, x, y) {
+  // Raise heat to at least `min`, or by `add` if it is already there. who: the witness whose word it is — heat lasts only
+  // as long as somebody who saw her is alive to say so (G.updatePolice). (A report with nobody named is taken to come from
+  // someone out of her reach.)
+  G.report = function (min, add, x, y, who) {
     const before = G.heat;
+    if (who) G.witness(who); else if (!G.witnesses.some(w => w.away)) G.witnesses.push({ away: true });
     if (add) { if (G.time - (G.police.lastAdd || -99) < 6) add = 0; else G.police.lastAdd = G.time; } // several calls about one crime count once
     G.heat = Math.min(5, Math.max(min, G.heat + add));
     G.police.target = { x, y }; G.police.unseenT = 0;
@@ -145,15 +161,31 @@
   };
   G.clearHeat = function (quiet) {
     if (G.heat > 0 && !quiet) G.msg('You lost them.');
-    G.heat = 0; G.police.unseenT = 0;
+    G.heat = 0; G.police.unseenT = 0; G.witnesses.length = 0;
   };
+  // A call with no name in it: somebody heard shots, or found a body, and could not say who. Nobody is wanted for it. The
+  // police come and look all the same — an officer on his beat if one is near, or a patrol car — and whoever they then see
+  // with a weapon out, or standing over the body, they have seen for themselves.
+  G.tipOff = function (x, y) {
+    const P = G.police;
+    if (G.heat > 0 || G.time - (P.tipAt ?? -99) < 20) return; // (they are after her already; or they have just been told)
+    P.tipAt = G.time; G.msg('Someone rang the police. Nobody saw who did it.', 4);
+    let near = false;
+    for (const n of G.npcs) if (n.kind === 'cop' && !n.dead && !(n.stunT > 0) && n.state !== 'leave' && Math.hypot(n.x - x, n.y - y) < 700) { G.npcSearch(n, x, y, 10); near = true; }
+    if (!near && !G.cars.some(c => c.mode === 'police')) G.spawnPoliceCar({ x, y });
+  };
+  // How many people the police have this from who are still alive, and whether any of them is out of reach (HUD).
+  G.witnessCount = () => { let n = 0, away = false; for (const w of G.witnesses) { if (w.dead) continue; if (w.away || w.gone) away = true; else n++; } return { n, away }; };
 
   let tick = 0;
   G.updatePolice = function (dt) {
     const P = G.police, p = G.player;
     if (G.heat > 0) {
       P.unseenT += dt;
-      if (P.unseenT > evadeLimit()) G.clearHeat();
+      if (!G.witnesses.length) G.witnesses.push({ away: true }); // heat out of a save: whoever it came from is not in this world to be found
+      const told = G.witnesses.some(w => !w.dead) || G.cars.some(c => c.mode === 'police' && c.saw && c.cops > 0); // (officers still in their car have seen her too)
+      if (!told) { G.msg('No one is left who saw you. The police have nothing.', 5); G.clearHeat(true); }
+      else if (P.unseenT > evadeLimit()) G.clearHeat();
       else {
         P.spawnT -= dt;
         const cops = G.npcs.filter(n => n.kind === 'cop' && !n.dead && !n.post).length + G.cars.filter(c => c.mode === 'police').length * 2;

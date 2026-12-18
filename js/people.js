@@ -261,5 +261,12 @@
     }
     G.glChar(false);
   }
-  G.People = { pose, draw, clips: CLIP, figs: FIG, joints: J, store: () => ({ bones: new Float32Array(N * 12), hair: new Float32Array(N * 12) }) };
+  function shadow(list) {
+    if (!G.glShadowChar) return;
+    for (const c of list) {
+      if (c.lod > 1) continue;
+      G.glShadowChar(FIG[c.fig].body, c.st.bones);
+    }
+  }
+  G.People = { pose, draw, shadow, clips: CLIP, figs: FIG, joints: J, store: () => ({ bones: new Float32Array(N * 12), hair: new Float32Array(N * 12) }) };
 })();

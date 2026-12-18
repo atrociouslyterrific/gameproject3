@@ -85,8 +85,9 @@ uniform vec4 uLP[${MAXL}]; uniform vec3 uLC[${MAXL}]; uniform int uLN;
 uniform vec4 uLook[3]; // [0] pattern on the top, trouser cloth, how wet, stubble; [1] skin tone, 1 if tattooed; [2] the tattoos' glow (rgb, strength)
 uniform vec4 uPal[6], uFit, uFit2, uFit3, uAcc; // uFit3: arm height, knee height, shoulder reach; uAcc: colour of a worn accessory; palette: top, legs, shoes, trim (alpha = glow), shirt (alpha = worn open), hair tint
 out vec4 o;
-${SKY}
-void main(){
+  ${SKY}
+  ${SHAD_GLSL}
+  void main(){
   if (uClip > 0.5 && vPos.y < 0.0) discard;
   vec3 t = texture(uTex, vUV).rgb, b = vBind, alb = t; float em = 0.0;
   float mat = 0.0, fold = 0.0; // what the surface is: 0 skin, 1 cloth, 2 leather or plastic, 3 hair, 4 an eye
@@ -256,7 +257,8 @@ void main(){
   vec3 lm = texture(uLM, vPos.xz / uWorld).rgb * clamp(1.0 - (vPos.y - 40.0) / 170.0, 0.0, 1.0);
   float lmx = max(lm.r, max(lm.g, lm.b));
   if (lmx > 0.5) lm *= (0.5 + (lmx - 0.5) * 0.25) / lmx;               // right beside a lit sign or a vending machine a person is brightly lit, not burnt out to white
-  vec3 L = vec3(0.034,0.046,0.074) + vec3(0.036,0.046,0.079) * max(dot(n, ${MOON}), 0.0) + vec3(0.01,0.01,0.02) * n.y, S = vec3(0.0);
+  float sh = shadowAt(vPos, n);
+  vec3 L = vec3(0.032,0.043,0.070) * (0.76 + 0.24 * sh) + vec3(0.056,0.072,0.118) * max(dot(n, ${MOON}), 0.0) * sh + vec3(0.01,0.01,0.02) * n.y, S = vec3(0.0);
   L += vec3(0.5, 0.56, 0.75) * uFlash * (0.45 + 0.55 * max(n.y, 0.0));
   L += lm * ${STREET} * (0.6 + 0.4 * max(n.y, 0.0));
   float shin = mat < 0.5 ? (mat > 0.2 ? 60.0 : 18.0) : mat < 1.5 ? 10.0 + 30.0 * wet : mat < 2.5 ? 40.0 : mat < 3.5 ? 22.0 : 90.0;
@@ -281,14 +283,56 @@ void main(){
   }
   o = vec4(mix(c, sky(dir / dist), 1.0 - exp(-pow(dist * uFog, 1.6))), 1.0);
 }`;
+  // Shared directional shadow sampling (1024x1024 texel-snapped ortho map along MOON, 4-tap rotated PCF).
+  const SHAD_GLSL = `
+uniform highp sampler2D uShadow; uniform mat4 uShadowVP; uniform vec3 uShadowEye; uniform float uShadowOn;
+float shadowAt(vec3 p, vec3 n){
+  if (uShadowOn < 0.5) return 1.0;
+  float dist2 = dot(p.xz - uShadowEye.xz, p.xz - uShadowEye.xz);
+  float fade = 1.0 - smoothstep(230.0 * 230.0, 325.0 * 325.0, dist2);
+  if (fade <= 0.001) return 1.0;
+  vec3 sp = p + n * 1.4 + ${MOON} * 0.9;
+  vec4 sc = uShadowVP * vec4(sp, 1.0);
+  vec3 uvw = sc.xyz / sc.w * 0.5 + 0.5;
+  if (uvw.x <= 0.002 || uvw.x >= 0.998 || uvw.y <= 0.002 || uvw.y >= 0.998 || uvw.z >= 0.999) return 1.0;
+  float bias = 0.0014 + 0.0022 * (1.0 - max(dot(n, ${MOON}), 0.0));
+  vec2 px = vec2(1.0 / 1024.0);
+  float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832;
+  float cs = cos(ang), sn = sin(ang);
+  mat2 rot = mat2(cs, -sn, sn, cs);
+  float lit = 0.0;
+  lit += step(uvw.z - bias, texture(uShadow, uvw.xy + rot * vec2(-0.7, -0.3) * px * 1.6).r);
+  lit += step(uvw.z - bias, texture(uShadow, uvw.xy + rot * vec2( 0.7,  0.3) * px * 1.6).r);
+  lit += step(uvw.z - bias, texture(uShadow, uvw.xy + rot * vec2(-0.3,  0.7) * px * 1.6).r);
+  lit += step(uvw.z - bias, texture(uShadow, uvw.xy + rot * vec2( 0.3, -0.7) * px * 1.6).r);
+  return mix(1.0, lit * 0.25, fade);
+}`;
+  const SHAD_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+uniform mat4 uVP, uModel;
+void main(){ gl_Position = uVP * uModel * vec4(aPos, 1.0); }`;
+  const SHAD_CHAR_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=3) in vec4 aJ; layout(location=4) in vec4 aW;
+uniform mat4 uVP; uniform vec4 uB[195];
+void main(){
+  vec4 p = vec4(aPos, 1.0); vec3 P = vec3(0.0);
+  for (int k = 0; k < 4; k++) { int j = int(aJ[k] + 0.5) * 3; P += aW[k] * vec3(dot(uB[j], p), dot(uB[j + 1], p), dot(uB[j + 2], p)); }
+  gl_Position = uVP * vec4(P, 1.0);
+}`;
+  const SHAD_FS = `#version 300 es
+precision mediump float;
+void main(){}`;
+
   // Texture alpha below 1 marks glowing texels (lit windows, neon); vertex alpha is opacity.
   // uWet is set while the ground is drawn: rain-wet paving mirrors the city (uRefl holds the scene seen from below the ground).
   // Light arriving at a point: the night sky, the moon, the baked street-light map and the lights that move.
   const LIGHT = `
 uniform sampler2D uLM; uniform vec2 uWorld;
 uniform vec4 uLP[${MAXL}]; uniform vec3 uLC[${MAXL}]; uniform int uLN; uniform float uFlash;
+${SHAD_GLSL}
 vec3 lightAt(vec3 p, vec3 n){
-  vec3 L = vec3(0.034,0.046,0.074) + vec3(0.036,0.046,0.079) * max(dot(n, ${MOON}), 0.0) + vec3(0.01,0.01,0.02) * n.y;
+  float sh = shadowAt(p, n);
+  vec3 L = vec3(0.032,0.043,0.070) * (0.76 + 0.24 * sh) + vec3(0.056,0.072,0.118) * max(dot(n, ${MOON}), 0.0) * sh + vec3(0.01,0.01,0.02) * n.y;
   L += vec3(0.5, 0.56, 0.75) * uFlash * (0.45 + 0.55 * max(n.y, 0.0)); // lightning
   L += texture(uLM, p.xz / uWorld).rgb * ${STREET} * clamp(1.0 - (p.y - 40.0) / 170.0, 0.0, 1.0) * (0.6 + 0.4 * max(n.y, 0.0));
   for (int i = 0; i < ${MAXL}; i++) {
@@ -306,6 +350,7 @@ uniform vec3 uEye; uniform vec2 uWorld, uScreen; uniform float uFog, uAir, uWet,
 uniform vec4 uLP[${MAXL}]; uniform vec3 uLC[${MAXL}]; uniform int uLN;
 out vec4 o;
 ${SKY}
+${SHAD_GLSL}
 uniform mat4 uModel; uniform vec4 uCab, uCab2; // a car's cabin, for what shows through its glass: uCab = where the front seats' headrests are, the belt line, the half-width inside, who is in it (0 not a car, 1 empty, 2 a driver, 3 and a passenger); uCab2 = the back seat (-999 if none), head height, the foot of the windscreen, the top of the glass
 // Where the light comes from that would glint in a surface. The baked map says how bright each spot of the street is but not what lights it. So
 // the mirrored line of sight r is followed from p to the height most of the lights are at (shopfronts, signs: 24, all told), and the map read there:
@@ -430,7 +475,8 @@ void main(){
     }
     n = gN;                                                                                           // so that lamps glint off each stone, and each wave
   }
-  vec3 L = vec3(0.034,0.046,0.074) + vec3(0.036,0.046,0.079) * max(dot(n, ${MOON}), 0.0) + vec3(0.01,0.01,0.02) * n.y, S = vec3(0.0);
+  float sh = shadowAt(vPos, n);
+  vec3 L = vec3(0.032,0.043,0.070) * (0.76 + 0.24 * sh) + vec3(0.056,0.072,0.118) * max(dot(n, ${MOON}), 0.0) * sh + vec3(0.01,0.01,0.02) * n.y, S = vec3(0.0);
   L += vec3(0.5, 0.56, 0.75) * uFlash * (0.45 + 0.55 * max(n.y, 0.0)); // lightning
   vec3 lm = texture(uLM, vPos.xz / uWorld).rgb * (1.0 - smoothstep(0.0, 140.0, outside));            // (the street-light map stops there too: its last row must not be smeared out to sea)
   L += lm * ${STREET} * clamp(1.0 - (vPos.y - 40.0) / 170.0, 0.0, 1.0) * (0.6 + 0.4 * max(n.y, 0.0));
@@ -480,18 +526,17 @@ void main(){
   float gloss = (vGloss > 1.5 ? 1.5 : 0.2 + 0.7 * vGloss) * solid * (1.0 - 0.8 * mud) * (1.0 - lining), fr = pow(clamp(1.0 - dot(n, v), 0.0, 1.0), vGloss > 1.5 ? 2.2 : 4.0);
   vec3 rv = reflect(-v, n), env = lm * 0.55;
   if (vGloss > 0.5) {                                                  // paint and glass show the lit street around them, and beads of rain
-    env = texture(uLM, (vPos.xz + rv.xz * 80.0) / uWorld).rgb * (0.9 + 0.5 * max(-rv.y, 0.0)) + lm * 0.25;
-    float bead = smoothstep(0.84, 0.95, noise(vObj.xz * 9.0 + vObj.y * 6.3)) * (vGloss > 1.5 ? 0.5 : 0.3 * max(n.y, 0.0)) * smoothstep(260.0, 60.0, dist);
-    fr = min(1.0, fr + (vGloss > 1.5 ? 0.07 : 0.1) + bead * 0.35);
+    env = texture(uLM, (vPos.xz + rv.xz * 80.0) / uWorld).rgb * (1.05 + 0.55 * max(-rv.y, 0.0)) + lm * 0.32;
+    float bead = smoothstep(0.84, 0.95, noise(vObj.xz * 9.0 + vObj.y * 6.3)) * (vGloss > 1.5 ? 0.5 : 0.35 * max(n.y, 0.0)) * smoothstep(260.0, 60.0, dist);
+    fr = min(1.0, fr + (vGloss > 1.5 ? 0.08 : 0.14) + bead * 0.38);
   }
   if (weapon) {
-    float grain = noise(vec2(vObj.x*13.0, vObj.y*160.0 + vObj.z*103.0));
-    base *= 0.91 + 0.18 * grain;
-    env = texture(uLM, (vPos.xz + rv.xz * 105.0) / uWorld).rgb;
-    env += vec3(0.09,0.13,0.19) * smoothstep(-0.4,0.65,rv.y);
-    fr = (steel ? 0.14 : 0.045) + 0.38 * fr;
-    gloss = steel ? 0.52 : 0.19;
-    S *= 0.38;
+    float grain = noise(vec2(vObj.x * 16.0, vObj.y * 160.0 + vObj.z * 110.0));
+    base *= 0.92 + 0.16 * grain;
+    env = texture(uLM, (vPos.xz + rv.xz * 95.0) / uWorld).rgb * 1.15 + vec3(0.11, 0.16, 0.24) * smoothstep(-0.35, 0.7, rv.y);
+    fr = (steel ? 0.24 : 0.05) + (steel ? 0.58 : 0.32) * fr;
+    gloss = steel ? 0.85 : 0.24;
+    S *= steel ? 0.85 : 0.42;
   }
   vec3 inside = vec3(0.0);
   if (vGloss > 1.5 && uCab.w > 0.5) inside = cabin(vObj, normalize(transpose(mat3(uModel)) * dir) + 1e-5, dir / dist, lm) * (1.0 - fr) * 0.8; // car glass is a window, not a black panel
@@ -504,12 +549,13 @@ void main(){
   // The baked lamps and neon glint in whatever is wet: drawn out across tarmac and slabs, along the tops of ledges and kerbs and the edges of trim, and hard and small on paint and glass.
   vec3 level = vec3(0.0, 1.0, 0.0), gn = wetness > 0.5 ? normalize(mix(level, n, 1.0 - 0.7 * puddle)) : n, tx = dFdx(gn), ty = dFdy(gn); float jitter = min(0.4 * (dot(tx, tx) + dot(ty, ty)), 0.1);        // how much the surface turns within this one pixel: that much rougher, or it would sparkle
   if (solid > 0.5 && water < 0.5 && uAir == 0.0 && uClip < 0.5 && uSign < 0.5 && em < 0.05 && dist < 1000.0 && (wetness > 0.5 || uGrime > 0.5 || steel || vGloss > 0.5)) {
-    float up = smoothstep(0.15, 0.75, n.y), a = wetness > 0.5 ? mix(0.17, 0.36, gRough) : vGloss > 1.5 ? 0.16 : vGloss > 0.5 ? 0.2 + 0.3 * mud : mix(0.34, 0.15, up);
-    float much = wetness > 0.5 ? paved * (1.0 - 0.9 * puddle) : vGloss > 1.5 ? 0.12 : vGloss > 0.5 ? 0.8 - 0.6 * mud : mix(0.45, 1.0, up); // (a puddle shows the lamp itself, so it needs little of this)
-    if (steel) { a = 0.35; much = 0.42; }
+    float up = smoothstep(0.15, 0.75, n.y), a = wetness > 0.5 ? mix(0.17, 0.36, gRough) : vGloss > 1.5 ? 0.14 : vGloss > 0.5 ? 0.15 + 0.28 * mud : mix(0.30, 0.13, up);
+    float much = wetness > 0.5 ? paved * (1.0 - 0.9 * puddle) : vGloss > 1.5 ? 0.16 : vGloss > 0.5 ? 1.05 - 0.75 * mud : mix(0.50, 1.1, up); // (a puddle shows the lamp itself, so it needs little of this)
+    if (steel) { a = 0.24; much = 0.78; }
     vec3 lit, l = towardsLight(vPos + n * 4.0, reflect(-v, wetness > 0.5 ? level : n), lit);
-    float g = 0.2 * ggx(gn, v, l, sqrt(a * a + jitter), wetness > 0.5 ? 0.03 : 0.05) * much * clamp(1.0 - (vPos.y - 40.0) / 170.0, 0.0, 1.0) * smoothstep(1000.0, 600.0, dist) * (1.0 - smoothstep(0.0, 140.0, outside)) * (1.0 - lining);
-    shine = lit * 2.8 * g / (1.0 + g);                           // eased over, so that the brightest is the colour of the lamp and not white
+    float f0 = steel ? 0.32 : (vGloss > 0.5 ? 0.08 : (wetness > 0.5 ? 0.03 : 0.05));
+    float g = 0.22 * ggx(gn, v, l, sqrt(a * a + jitter), f0) * much * clamp(1.0 - (vPos.y - 40.0) / 170.0, 0.0, 1.0) * smoothstep(1000.0, 600.0, dist) * (1.0 - smoothstep(0.0, 140.0, outside)) * (1.0 - lining);
+    shine = lit * (steel ? mix(vec3(1.0), base * 2.2, 0.45) : vec3(1.0)) * 2.8 * g / (1.0 + g); // eased over, so that the brightest is the colour of the lamp and not white
   }
   if (uWet > 0.0) {
     float fres = 0.05 + 0.95 * pow(clamp(1.0 + dir.y / dist, 0.0, 1.0), 3.0);
@@ -565,6 +611,109 @@ void main(){
   if (uGlow > 0.5) { o = vec4(c * (1.0 - fogK), 1.0); return; }                                             // light added to the air only fades with distance
   c = mix(c, smog(dir/dist,lm,vPos.y,dist), fogK);                     // the haze takes the colour of the lights beneath it
   o = vec4(c, vCol.a);
+}`;
+  // Dedicated Metallic-Roughness PBR Weapon Shader: tangent-space normal maps via cotangent frame, baked cavity AO/roughness/metalness (uORM),
+  // brushed-metal micro-anisotropy, live street-neon IBL reflections, and 3-point viewmodel rim lighting.
+  const WEAP_FS = `#version 300 es
+precision highp float;
+in vec3 vPos; in vec3 vNor; in vec2 vUV; in vec4 vCol; in float vEm; in vec3 vObj; in float vGloss;
+uniform sampler2D uTex, uLM, uNorm, uORM;
+uniform vec3 uEye, uCamR, uCamU, uCamF; uniform vec2 uWorld; uniform float uClip, uTime, uFlash, uUsePBR, uOutdoors;
+uniform vec4 uLP[${MAXL}]; uniform vec3 uLC[${MAXL}]; uniform int uLN;
+out vec4 o;
+${SKY}
+vec3 towardsLightW(vec3 p, vec3 r, out vec3 lit){
+  float rise = 24.0 - p.y, t = rise * r.y > 0.0 ? min(rise / r.y, 180.0) : 70.0; const vec3 K = vec3(0.3, 0.5, 0.2);
+  vec2 q = p.xz + r.xz * t, e = 16.0 / uWorld, u = q / uWorld;
+  vec3 a = textureLod(uLM, u - vec2(e.x, 0.0), 0.0).rgb, b = textureLod(uLM, u + vec2(e.x, 0.0), 0.0).rgb, c = textureLod(uLM, u - vec2(0.0, e.y), 0.0).rgb, d = textureLod(uLM, u + vec2(0.0, e.y), 0.0).rgb;
+  lit = (a + b + c + d) * 0.25;
+  vec2 g = 2.0 * vec2(dot(b - a, K), dot(d - c, K)) / (4.0 * dot(lit, K) + 0.02); float s = length(g);
+  q += g / max(s, 1e-4) * max(0.0, 90.0 - 24.0 / max(s, 1e-3));
+  return normalize(vec3(q.x - p.x, rise, q.y - p.z) + vec3(0.0, 0.002, 0.0));
+}
+vec3 pbrSpec(vec3 n, vec3 v, vec3 l, float rough, vec3 F0){
+  vec3 h = normalize(l + v + n * 1e-4);
+  float nl = max(dot(n, l), 0.0), nv = max(dot(n, v), 0.002), nh = clamp(dot(n, h), 0.0, 1.0), vh = clamp(dot(v, h), 0.0, 1.0);
+  float a = max(0.08, rough * rough), a2 = a * a, q = nh * nh * (a2 - 1.0) + 1.0;
+  float D = a2 / (3.14159 * q * q);
+  float k = (rough + 1.0) * (rough + 1.0) * 0.125;
+  float G = (nl / (nl * (1.0 - k) + k)) * (nv / (nv * (1.0 - k) + k));
+  vec3 F = F0 + (1.0 - F0) * pow(1.0 - vh, 5.0);
+  return D * G * F / max(4.0 * nl * nv, 0.004) * nl;
+}
+vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN){
+  vec3 dp1 = dFdx(p), dp2 = dFdy(p);
+  vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
+  vec3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
+  vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+  vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+  float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-10);
+  return normalize(mat3(T * invmax, B * invmax, N) * mapN);
+}
+void main(){
+  if (uClip > 0.5 && vPos.y < 0.0) discard;
+  vec4 tex = texture(uTex, vUV);
+  vec3 base = tex.rgb * vCol.rgb;
+  vec3 N = normalize(vNor), dir = vPos - uEye; float dist = max(length(dir), 0.001); vec3 V = -dir / dist;
+  if (dot(N, V) < 0.0) N = -N;
+  float ao = 1.0, rough = 0.45, metal = 0.0;
+  if (uUsePBR > 0.5) {
+    vec3 orm = texture(uORM, vUV).rgb;
+    ao = mix(0.28, 1.0, orm.r);
+    rough = clamp(orm.g, 0.09, 0.92);
+    metal = clamp(orm.b, 0.0, 1.0);
+    vec3 mapN = texture(uNorm, vUV).rgb * 2.0 - 1.0;
+    if (dot(mapN.xy, mapN.xy) > 1e-5) N = perturbNormal(N, vPos, vUV, normalize(vec3(mapN.xy * 1.15, max(mapN.z, 0.15))));
+  } else {
+    bool isSteel = vGloss > 0.25 && vGloss < 0.5;
+    bool isPoly = vGloss > 0.05 && vGloss <= 0.25;
+    metal = isSteel ? 0.86 : isPoly ? 0.06 : (vGloss > 0.5 ? 0.78 : 0.18);
+    rough = isSteel ? 0.26 : isPoly ? 0.68 : 0.36;
+  }
+  // Fine brushed-metal grain along barrel axis + micro rain sheen outdoors
+  float brush = noise(vec2(vObj.x * 11.0, vObj.y * 170.0 + vObj.z * 135.0));
+  if (metal > 0.4) { base *= 0.92 + 0.16 * brush; rough = clamp(rough + (brush - 0.5) * 0.08, 0.09, 0.85); }
+  float rainBead = uOutdoors * smoothstep(0.76, 0.93, noise(vObj.xz * 26.0 + vObj.y * 18.0)) * smoothstep(0.15, 0.75, N.y);
+  rough = mix(rough, 0.09, rainBead * 0.75);
+  vec3 F0 = mix(vec3(0.04), max(base, vec3(0.18)), metal);
+  vec3 diffAlb = base * (1.0 - metal * 0.92);
+  vec3 lm = texture(uLM, vPos.xz / uWorld).rgb;
+  vec3 rv = reflect(-V, N);
+  float nv = max(dot(N, V), 0.002);
+  vec3 Fenv = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - nv, 5.0);
+
+  // 1) Streetlight environment IBL (neon horizon reflection + sky zenith)
+  vec3 envStreet = texture(uLM, (vPos.xz + rv.xz * 95.0) / uWorld).rgb;
+  vec3 envSky = sky(rv) * 3.2 + vec3(0.08, 0.13, 0.22) * smoothstep(-0.25, 0.75, rv.y) + vec3(0.03, 0.14, 0.20) * exp(-abs(rv.y) * 5.0);
+  vec3 envCol = mix(envStreet * 1.45 + envSky, (lm * 0.9 + vec3(0.06, 0.09, 0.14)), rough * 0.72);
+  vec3 c = diffAlb * (vec3(0.055, 0.072, 0.105) + lm * 1.35 + vec3(0.45, 0.52, 0.72) * uFlash) * ao;
+  c += envCol * Fenv * (0.42 + 0.95 * (1.0 - rough)) * mix(0.45, 1.0, ao);
+
+  // 2) Dominant local street-light key (directional neon glint)
+  vec3 stLit, stDir = towardsLightW(vPos, rv, stLit);
+  vec3 keyCol = stLit * 1.9 + vec3(0.09, 0.13, 0.20);
+  c += (diffAlb * max(dot(N, stDir), 0.0) * 0.318 + pbrSpec(N, V, stDir, rough, F0) * 1.35) * keyCol * ao;
+
+  // 3) Sculpted 3-point viewmodel rim/key lights (carves bevels & chamfers cleanly even in dark alleys)
+  vec3 rimDir = normalize(-uCamR * 0.62 + uCamU * 0.72 - uCamF * 0.30);
+  vec3 rimCol = mix(vec3(0.18, 0.30, 0.44), lm * 1.4 + vec3(0.14, 0.24, 0.36), 0.55);
+  c += (diffAlb * max(dot(N, rimDir), 0.0) * 0.16 + pbrSpec(N, V, rimDir, max(rough, 0.16), F0) * 0.85) * rimCol * ao;
+  vec3 fillDir = normalize(uCamR * 0.55 + uCamU * 0.65 + uCamF * 0.52);
+  vec3 fillCol = vec3(0.16, 0.18, 0.23) + lm * 0.45;
+  c += (diffAlb * max(dot(N, fillDir), 0.0) * 0.14 + pbrSpec(N, V, fillDir, max(rough, 0.24), F0) * 0.48) * fillCol * ao;
+
+  // 4) Dynamic point lights (muzzle flash, car headlights, police sirens, holo bounce)
+  for (int i = 0; i < ${MAXL}; i++) {
+    if (i >= uLN) break;
+    vec3 d = uLP[i].xyz - vPos; float r = length(d), a = max(0.0, 1.0 - r / uLP[i].w);
+    vec3 ld = d / max(r, 0.001);
+    float nl = max(dot(N, ld), 0.0);
+    c += uLC[i] * (a * a) * (diffAlb * (0.22 + 0.78 * nl) * 0.45 + pbrSpec(N, V, ld, rough, F0) * 1.25);
+  }
+  // Controlled crisp emissive accents (charge rails, tritium sights, ammo strips)
+  float glow = (1.0 - tex.a) * 1.85;
+  c += base * max(vEm, 0.0) + tex.rgb * glow;
+  o = vec4(c, 1.0);
 }`;
   // Building fronts. Nothing here is a picture: the wall material, the window in each bay and the room behind it are
   // worked out per pixel from where the pixel is on the wall (vUV counts bays across and storeys up; vEm = style + a seed).
@@ -946,6 +1095,8 @@ ${FAR_AT('uSrc')}
 vec3 at(vec2 uv){ float d = farAt(uv); return vec3(((floor(uv / uPx + 0.25) + 0.5) * uPx * 2.0 - 1.0) * uTan * d, -d); }
 void main(){
   vec2 uv = vN * 0.5 + 0.5;
+  float rawZ = texture(uSrc, (floor(uv / uPx + 0.25) + 0.5) * uPx).r;
+  if (rawZ < 0.009) { o = vec4(1.0); return; } // viewmodel uses its own baked cavity AO instead of world-scale SSAO
   vec3 p = at(uv);
   if (-p.z > 1400.0) { o = vec4(1.0); return; }
   vec3 a = at(uv + vec2(uPx.x, 0.0)) - p, b = p - at(uv - vec2(uPx.x, 0.0)), c = at(uv + vec2(0.0, uPx.y)) - p, d = p - at(uv - vec2(0.0, uPx.y));
@@ -1081,14 +1232,24 @@ float occlusion(vec2 uv, float depth){
   return sum / all;
 }
 void main(){
-  vec2 uv = vN * 0.5 + 0.5;
-  float depth = ${DEPTH('(texture(uDepth, uv).r * 2.0 - 1.0)')};
+  vec2 uv = vN * 0.5 + 0.5, px = 1.0 / uRes;
+  float rawD = texture(uDepth, uv).r;
+  bool isVM = rawD < 0.009;
+  float depth = isVM ? 4.0 : ${DEPTH('(rawD * 2.0 - 1.0)')};
   float radius = length(vN * vec2(0.92, 1.0));
-  float edge = smoothstep(0.4, 1.32, radius);
+  float edge = smoothstep(0.42, 1.35, radius);
   float impact = uPulse.w;
-  vec2 fr = vN * edge * (0.36 + impact * 0.84 + uFocus * 0.37) / uRes;
+  vec2 fr = vN * edge * (0.08 + impact * 0.84 + uFocus * 0.34) / uRes;
   vec3 c = vec3(texture(uSrc, uv - fr).r, texture(uSrc, uv).g, texture(uSrc, uv + fr).b);
-  c *= mix(1.0, occlusion(uv, depth), mix(0.84, 0.12, smoothstep(0.5, 1.4, max(c.r, max(c.g, c.b)))));
+  // Contrast Adaptive Sharpening (CAS): sharpens fine weapon bevels, scanned stone & 3D edges without ringing on bright neon.
+  vec3 cn = texture(uSrc, uv + vec2(0.0, px.y)).rgb, cs = texture(uSrc, uv - vec2(0.0, px.y)).rgb;
+  vec3 ce = texture(uSrc, uv + vec2(px.x, 0.0)).rgb, cw = texture(uSrc, uv - vec2(px.x, 0.0)).rgb;
+  vec3 mn = min(c, min(min(cn, cs), min(ce, cw))), mx = max(c, max(max(cn, cs), max(ce, cw)));
+  float peakC = max(mx.r, max(mx.g, mx.b));
+  float sharp = (isVM ? 0.32 : 0.24) * (1.0 - smoothstep(0.75, 2.2, peakC));
+  vec3 avgN = (cn + cs + ce + cw) * 0.25;
+  c = clamp(c + (c - avgN) * sharp, mn * 0.92, mx * 1.06);
+  if (!isVM) c *= mix(1.0, occlusion(uv, depth), mix(0.84, 0.12, smoothstep(0.5, 1.4, max(c.r, max(c.g, c.b)))));
   vec3 halo = texture(uBloom, uv).rgb;
   vec3 streak = texture(uStreak, uv).rgb;
   float peak = max(halo.r, max(halo.g, halo.b));
@@ -1097,11 +1258,11 @@ void main(){
   float flarePower = max(streak.r,max(streak.g,streak.b));
   vec3 flareTint = mix(vec3(0.03,0.80,1.0),vec3(1.0,0.055,0.18),smoothstep(-0.1,0.16,streak.r-streak.b));
   c += (streak*0.15 + flareTint*flarePower*0.16)*smoothstep(0.012,0.105,flarePower);
-  float drops = rain(uv, 1.0, 17.0) * 0.15 * smoothstep(18.0, 55.0, depth)
-              + rain(uv + 0.37, 1.75, 21.0) * 0.08 * smoothstep(45.0, 110.0, depth);
+  float drops = isVM ? 0.0 : (rain(uv, 1.0, 17.0) * 0.15 * smoothstep(18.0, 55.0, depth)
+              + rain(uv + 0.37, 1.75, 21.0) * 0.08 * smoothstep(45.0, 110.0, depth));
   c += drops * (vec3(0.34,0.54,0.72) + min(halo, vec3(1.5)));
   // A shared ACES shoulder rolls high-energy RGB towards its original hue.
-  c = max(vec3(0.0), c*1.24-0.0032);
+  c = max(vec3(0.0), c*1.24-0.0026);
   float hi = max(0.0001,max(c.r,max(c.g,c.b)));
   vec3 hue = c/hi;
   vec3 film = (c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14);
@@ -1121,7 +1282,7 @@ void main(){
     vec4 zd = vec4(texture(uDepth,uv+vec2(pixel.x,0.0)).r,texture(uDepth,uv-vec2(pixel.x,0.0)).r,
                    texture(uDepth,uv+vec2(0.0,pixel.y)).r,texture(uDepth,uv-vec2(0.0,pixel.y)).r);
     vec4 dd = abs(${DEPTH('(zd * 2.0 - 1.0)')}-depth)/max(1.0,depth);
-    float contour = smoothstep(0.024,0.16,max(max(dd.x,dd.y),max(dd.z,dd.w)));
+    float contour = isVM ? 0.0 : smoothstep(0.024,0.16,max(max(dd.x,dd.y),max(dd.z,dd.w)));
     // Two staggered lattices form a hexagonal mask on the lens perimeter.
     vec2 cell = vec2(1.0,1.73205), p = gl_FragCoord.xy/(uRes.y*0.036);
     vec2 a = abs(mod(p,cell)-cell*0.5), b = abs(mod(p+cell*0.5,cell)-cell*0.5);
@@ -1136,9 +1297,9 @@ void main(){
     scan += vec3(0.0,0.93,1.0)*(0.14*pulse+edge*(0.085*hex+0.018*sin(gl_FragCoord.y*1.57)));
     c = mix(c,scan,uFocus*0.83);
   }
-  c *= 1.0 - edge * 0.52;
+  c *= 1.0 - edge * 0.24;
   c += edge * edge * impact * uPulse.rgb * (0.21 + 0.05 * sin(uv.y * 320.0));
-  c += (hash(uv * uRes + fract(uTime) * 91.0) - 0.5) * 0.009;
+  c += (hash(uv * uRes + fract(uTime) * 91.0) - 0.5) * 0.007;
   o = vec4(c, 1.0);
 }`;
   function program(vs, fs) {
@@ -1153,9 +1314,13 @@ void main(){
     return p;
   }
   const uni = (p, names) => Object.fromEntries(names.map(n => [n, gl.getUniformLocation(p, n)]));
-  const mainP = program(VS, FS), u = uni(mainP, ['uVP', 'uTex', 'uLM', 'uRefl', 'uEye', 'uWorld', 'uScreen', 'uFog', 'uAir', 'uWet', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN', 'uModel', 'uPaint', 'uCab', 'uCab2', 'uSign', 'uGlow', 'uGrime', 'uGA', 'uGAn', 'uGC', 'uGCn', 'uDet', 'uTile']);
-  const skinP = program(CHAR_VS, charFS()), uk = uni(skinP, ['uVP', 'uTex', 'uLM', 'uRefl', 'uEye', 'uWorld', 'uScreen', 'uFog', 'uWet', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN'].concat(['uB', 'uPal', 'uFit', 'uFit2', 'uFit3', 'uAcc', 'uMode', 'uLook']));
-  const PASS = ['uVP', 'uTex', 'uLM', 'uEye', 'uWorld', 'uFog', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN', 'uModel', 'uPaint', 'uFlash'];
+  const SHAD_U = ['uShadow', 'uShadowVP', 'uShadowEye', 'uShadowOn'];
+  const mainP = program(VS, FS), u = uni(mainP, ['uVP', 'uTex', 'uLM', 'uRefl', 'uEye', 'uWorld', 'uScreen', 'uFog', 'uAir', 'uWet', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN', 'uModel', 'uPaint', 'uCab', 'uCab2', 'uSign', 'uGlow', 'uGrime', 'uGA', 'uGAn', 'uGC', 'uGCn', 'uDet', 'uTile'].concat(SHAD_U));
+  const weapP = program(VS, WEAP_FS), uw = uni(weapP, ['uVP', 'uTex', 'uLM', 'uNorm', 'uORM', 'uEye', 'uCamR', 'uCamU', 'uCamF', 'uWorld', 'uClip', 'uTime', 'uFlash', 'uUsePBR', 'uOutdoors', 'uLP', 'uLC', 'uLN', 'uModel', 'uPaint']);
+  const shadP = program(SHAD_VS, SHAD_FS), ush = uni(shadP, ['uVP', 'uModel']);
+  const shadCharP = program(SHAD_CHAR_VS, SHAD_FS), ushc = uni(shadCharP, ['uVP', 'uB']);
+  const skinP = program(CHAR_VS, charFS()), uk = uni(skinP, ['uVP', 'uTex', 'uLM', 'uRefl', 'uEye', 'uWorld', 'uScreen', 'uFog', 'uWet', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN'].concat(['uB', 'uPal', 'uFit', 'uFit2', 'uFit3', 'uAcc', 'uMode', 'uLook'], SHAD_U));
+  const PASS = ['uVP', 'uTex', 'uLM', 'uEye', 'uWorld', 'uFog', 'uClip', 'uTime', 'uLP', 'uLC', 'uLN', 'uModel', 'uPaint', 'uFlash'].concat(SHAD_U);
   const facP = program(VS, FACADE_FS), uf = uni(facP, PASS);
   const WALLS = ['red_brick_03', 'concrete_wall_008', 'painted_plaster_wall', 'corrugated_iron', 'painted_metal_shutter'], ufDet = gl.getUniformLocation(facP, 'uDet'), ufWS = gl.getUniformLocation(facP, 'uWS'), WSIZE = [1, 2.71, 2, 1.12]; // the scanned wall surfaces sit on texture units 8–17, grain then normal for each
   gl.useProgram(facP); ['uW0', 'uW0n', 'uW1', 'uW1n', 'uW2', 'uW2n', 'uW3', 'uW3n', 'uW4', 'uW4n'].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(facP, n), 8 + i));
@@ -1167,7 +1332,8 @@ void main(){
   const smoothP = program(SKY_VS, SMOOTH_FS), uo = uni(smoothP, ['uSrc', 'uDepth', 'uDir', 'uPx']);
   const downP = program(SKY_VS, DOWN_FS), ud = uni(downP, ['uSrc', 'uPx']), upP = program(SKY_VS, UP_FS), uu = uni(upP, ['uSrc', 'uPx', 'uK']);
   const compP = program(SKY_VS, COMP_FS), uc = uni(compP, ['uSrc', 'uBloom', 'uAO', 'uStreak', 'uDepth', 'uRes', 'uTime', 'uFocus', 'uPulse']);
-  for (const [prog, U] of [[skinP, uk], [facP, uf], [leafP, uv_], [mainP, u]]) { gl.useProgram(prog); gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uLM, 1); gl.uniform1i(U.uRefl, 2); }
+  for (const [prog, U] of [[skinP, uk], [facP, uf], [leafP, uv_], [mainP, u]]) { gl.useProgram(prog); gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uLM, 1); if (U.uRefl) gl.uniform1i(U.uRefl, 2); gl.uniform1i(U.uShadow, prog === facP ? 2 : 12); }
+  gl.useProgram(weapP); gl.uniform1i(uw.uTex, 0); gl.uniform1i(uw.uLM, 1); gl.uniform1i(uw.uNorm, 10); gl.uniform1i(uw.uORM, 11);
   gl.useProgram(mainP); gl.uniform1i(u.uGA, 4); gl.uniform1i(u.uGAn, 5); gl.uniform1i(u.uGC, 6); gl.uniform1i(u.uGCn, 7); gl.uniform1i(u.uTile, 3);
   gl.useProgram(smoothP); gl.uniform1i(uo.uSrc, 0); gl.uniform1i(uo.uDepth, 1);
   gl.useProgram(compP); gl.uniform1i(uc.uSrc, 0); gl.uniform1i(uc.uBloom, 1); gl.uniform1i(uc.uAO, 2); gl.uniform1i(uc.uStreak, 3); gl.uniform1i(uc.uDepth, 4);
@@ -1424,20 +1590,43 @@ void main(){
 
   // ------------------------------------------------------------ camera and frame
   const P = new Float32Array(16), V = new Float32Array(16), VP = new Float32Array(16), VPm = new Float32Array(16);
-  const R = [1, 0, 0], Up = [0, 1, 0], F = [0, 0, -1];
+  const Pvm = new Float32Array(16), VPvm = new Float32Array(16), Svp = new Float32Array(16), Sp = new Float32Array(16), Sv = new Float32Array(16);
+  const flatNorm = G.texData(1, 1, new Uint8Array([128, 128, 255, 255]));
+  const flatORM = G.texData(1, 1, new Uint8Array([255, 115, 210, 255]));
+  const R = [1, 0, 0], Up = [0, 1, 0], F = [0, 0, -1], Seye = [0, 0, 0];
+  let shadReady = false, inMirror = false;
   const lp = new Float32Array(MAXL * 4), lc = new Float32Array(MAXL * 3);
+  function ortho(o, l, r, b, t, n, f) {
+    o.fill(0); o[0] = 2 / (r - l); o[5] = 2 / (t - b); o[10] = -2 / (f - n);
+    o[12] = -(r + l) / (r - l); o[13] = -(t + b) / (t - b); o[14] = -(f + n) / (f - n); o[15] = 1;
+  }
+  function shadowTarget(sz) {
+    const f = gl.createFramebuffer(), d = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, d); gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, sz, sz, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, d, 0);
+    gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+    return { f, d, w: sz, h: sz, rbs: [] };
+  }
   function persp(o, fovy, asp, n, f) {
     const t = 1 / Math.tan(fovy / 2);
     o.fill(0); o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = (2 * f * n) / (n - f);
   }
-  function look(o, e, c) {
+  let viewRoll = 0; // the view tipped over to one side, in radians (render.js: a sword cut does it, for a moment)
+  G.glRoll = a => { viewRoll = a || 0; };
+  function look(o, e, c, roll = 0) {
     let fx = c[0] - e[0], fy = c[1] - e[1], fz = c[2] - e[2], l = Math.hypot(fx, fy, fz) || 1;
     fx /= l; fy /= l; fz /= l;
-    let rx = -fz, rz = fx; l = Math.hypot(rx, rz) || 1; rx /= l; rz /= l;
-    const ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
-    o[0] = rx; o[1] = ux; o[2] = -fx; o[3] = 0; o[4] = 0; o[5] = uy; o[6] = -fy; o[7] = 0; o[8] = rz; o[9] = uz; o[10] = -fz; o[11] = 0;
-    o[12] = -(rx * e[0] + rz * e[2]); o[13] = -(ux * e[0] + uy * e[1] + uz * e[2]); o[14] = fx * e[0] + fy * e[1] + fz * e[2]; o[15] = 1;
-    R[0] = rx; R[1] = 0; R[2] = rz; Up[0] = ux; Up[1] = uy; Up[2] = uz; F[0] = fx; F[1] = fy; F[2] = fz;
+    let rx = -fz, ry = 0, rz = fx; l = Math.hypot(rx, rz) || 1; rx /= l; rz /= l;
+    let ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
+    if (roll) { // turned about the line of sight: right and up swing round together
+      const cr = Math.cos(roll), sr = Math.sin(roll), ax = rx * cr + ux * sr, ay = uy * sr, az = rz * cr + uz * sr;
+      ux = ux * cr - rx * sr; uy = uy * cr; uz = uz * cr - rz * sr; rx = ax; ry = ay; rz = az;
+    }
+    o[0] = rx; o[1] = ux; o[2] = -fx; o[3] = 0; o[4] = ry; o[5] = uy; o[6] = -fy; o[7] = 0; o[8] = rz; o[9] = uz; o[10] = -fz; o[11] = 0;
+    o[12] = -(rx * e[0] + ry * e[1] + rz * e[2]); o[13] = -(ux * e[0] + uy * e[1] + uz * e[2]); o[14] = fx * e[0] + fy * e[1] + fz * e[2]; o[15] = 1;
+    R[0] = rx; R[1] = ry; R[2] = rz; Up[0] = ux; Up[1] = uy; Up[2] = uz; F[0] = fx; F[1] = fy; F[2] = fz;
   }
   function mul(o, a, b) {
     for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
@@ -1476,25 +1665,73 @@ void main(){
     if (tg) for (const k in tg) { gl.deleteFramebuffer(tg[k].f); if (tg[k].t) gl.deleteTexture(tg[k].t); if (tg[k].d) gl.deleteTexture(tg[k].d); tg[k].rbs.forEach(r => gl.deleteRenderbuffer(r)); }
     bw = cv.width = w; bh = cv.height = h;
     const q = (n, d) => Math.max(8, Math.round(n / d));
-    tg = { scene: msaa(w, h), flat: target(w, h, 'tex'), ao1: target(q(w, 2), q(h, 2), false), ao2: target(q(w, 2), q(h, 2), false), refl: target(q(w, 2), q(h, 2), true), s1: target(q(w, 8), q(h, 8), false), s2: target(q(w, 8), q(h, 8), false) };
+    tg = { scene: msaa(w, h), flat: target(w, h, 'tex'), ao1: target(q(w, 2), q(h, 2), false), ao2: target(q(w, 2), q(h, 2), false), refl: target(q(w, 2), q(h, 2), true), s1: target(q(w, 8), q(h, 8), false), s2: target(q(w, 8), q(h, 8), false), shad: shadowTarget(1024) };
     gl.bindTexture(gl.TEXTURE_2D, tg.refl.t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); // (its smaller copies, for rough ground, are made afresh each frame in glPass)
     for (let i = 0; i < 6; i++) tg['m' + i] = target(q(w, 2 << i), q(h, 2 << i), false); // the glow's steps: a half, a quarter … a sixty-fourth of the frame
   }
+
+  // Real-time directional shadow depth pass centered around the camera (texel-snapped to prevent swimming).
+  const MLEN = Math.hypot(-0.35, 0.5, -0.62), MX = -0.35 / MLEN, MY = 0.5 / MLEN, MZ = -0.62 / MLEN;
+  G.glShadowBegin = function (cx, cz) {
+    resize();
+    const T = tg.shad, span = 340, texel = (span * 2) / T.w;
+    look(Sv, [cx + MX * 520, MY * 520, cz + MZ * 520], [cx, 0, cz]);
+    ortho(Sp, -span, span, -span, span, 40, 1250);
+    mul(Svp, Sp, Sv);
+    // Texel-snap projection translation in shadow NDC space so shadows stay rock-steady when moving
+    const snap = 2 / T.w;
+    Svp[12] = Math.round(Svp[12] / snap) * snap;
+    Svp[13] = Math.round(Svp[13] / snap) * snap;
+    if (multiDraw) for (let i = 0; i < 4; i++) {
+      for (let k = 0; k < 4; k++) planes[i][k] = Svp[k * 4 + 3] + (i % 2 ? -1 : 1) * Svp[k * 4 + (i >> 1)];
+    }
+    Seye[0] = cx; Seye[1] = 0; Seye[2] = cz;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.f); gl.viewport(0, 0, T.w, T.h);
+    gl.colorMask(false, false, false, false);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
+    gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(shadP);
+    gl.uniformMatrix4fv(ush.uVP, false, Svp);
+    gl.uniformMatrix4fv(ush.uModel, false, IDENT);
+    shadReady = true;
+  };
+  G.glShadowDraw = function (m, model) {
+    if (!m || !m.n) return;
+    if (model) gl.uniformMatrix4fv(ush.uModel, false, model);
+    gl.bindVertexArray(m.vao);
+    if (m.ranges && !model) drawCity(m); else gl.drawArrays(gl.TRIANGLES, 0, m.n);
+    if (model) gl.uniformMatrix4fv(ush.uModel, false, IDENT);
+  };
+  G.glShadowChar = function (m, bones) {
+    if (!m || !m.n) return;
+    gl.useProgram(shadCharP);
+    gl.uniformMatrix4fv(ushc.uVP, false, Svp);
+    gl.uniform4fv(ushc.uB, bones);
+    gl.bindVertexArray(m.vao);
+    gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
+    gl.useProgram(shadP);
+  };
+  G.glShadowEnd = function () {
+    gl.colorMask(true, true, true, true);
+    gl.useProgram(mainP);
+  };
 
   // Begin a pass: 'mirror' draws the city as seen from below the ground (for reflections), 'main' the real view.
   // `lights` is [[x, y, z, radius, r, g, b], …].
   let tileTex = null, tileOf = null;
   G.glPass = function (kind, eye, at, fovy, lights, fog, time) {
     resize();
-    const mirror = kind === 'mirror', T = mirror ? tg.refl : tg.scene;
+    const mirror = inMirror = kind === 'mirror', T = mirror ? tg.refl : tg.scene;
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.f); gl.viewport(0, 0, T.w, T.h);
     if (mirror) { eye = [eye[0], -eye[1], eye[2]]; at = [at[0], -at[1], at[2]]; }
-    persp(P, fovy, bw / bh, NEAR, FAR); look(V, eye, at); mul(VP, P, V);
+    persp(P, fovy, bw / bh, NEAR, FAR); look(V, eye, at, mirror ? -viewRoll : viewRoll); mul(VP, P, V); // (seen in a puddle, a roll of the view goes the other way)
     if (!mirror) VPm.set(VP);
     if (multiDraw) for (let i = 0; i < 4; i++) {
       for (let k = 0; k < 4; k++) planes[i][k] = VP[k*4+3] + (i%2 ? -1 : 1) * VP[k*4+(i>>1)];
     }
     gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true);
+    gl.depthRange(0, 1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.DEPTH_TEST);
     gl.useProgram(skyP); gl.bindVertexArray(null);
@@ -1505,18 +1742,26 @@ void main(){
     const n = Math.min(MAXL, lights.length);
     for (let i = 0; i < n; i++) { const l = lights[i]; lp.set(l.slice(0, 4), i * 4); lc.set(l.slice(4, 7), i * 3); }
     lastTan = [(tn * bw) / bh, tn];
-    for (const [prog, U] of [[skinP, uk], [facP, uf], [leafP, uv_], [mainP, u]]) { // every world shader sees the same camera, fog and lights
+    const shOn = !mirror && shadReady ? 1 : 0;
+    for (const [prog, U] of [[skinP, uk], [facP, uf], [leafP, uv_], [weapP, uw], [mainP, u]]) { // every world shader sees the same camera, fog and lights
       gl.useProgram(prog);
-      gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniform3fv(U.uEye, eye); gl.uniform2f(U.uWorld, G.WORLD_W, G.WORLD_H); gl.uniform2f(U.uScreen, T.w, T.h);
-      gl.uniform1f(U.uFog, fog); gl.uniform1f(U.uWet, 0); gl.uniform1f(U.uClip, mirror ? 1 : 0); gl.uniform1f(U.uTime, time);
+      gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniform3fv(U.uEye, eye); gl.uniform2f(U.uWorld, G.WORLD_W, G.WORLD_H);
+      if (U.uScreen) gl.uniform2f(U.uScreen, T.w, T.h);
+      if (U.uFog) gl.uniform1f(U.uFog, fog); if (U.uWet) gl.uniform1f(U.uWet, 0);
+      gl.uniform1f(U.uClip, mirror ? 1 : 0); gl.uniform1f(U.uTime, time);
       gl.uniform4fv(U.uLP, lp); gl.uniform3fv(U.uLC, lc); gl.uniform1i(U.uLN, n);
       if (!U.uFlash && U.uFlash !== null) U.uFlash = gl.getUniformLocation(prog, 'uFlash');
-      gl.uniform1f(U.uFlash, G.flash || 0);
-      gl.uniformMatrix4fv(U.uModel, false, IDENT); gl.uniform3f(U.uPaint, 1, 1, 1); gl.uniform1f(U.uSign, 0); gl.uniform1f(U.uGlow, 0); gl.uniform1f(U.uGrime, 0);
+      if (U.uFlash) gl.uniform1f(U.uFlash, G.flash || 0);
+      if (U.uModel) gl.uniformMatrix4fv(U.uModel, false, IDENT);
+      if (U.uPaint) gl.uniform3f(U.uPaint, 1, 1, 1);
+      if (U.uSign) gl.uniform1f(U.uSign, 0); if (U.uGlow) gl.uniform1f(U.uGlow, 0); if (U.uGrime) gl.uniform1f(U.uGrime, 0);
+      if (U.uShadowOn) { gl.uniform1f(U.uShadowOn, shOn); gl.uniformMatrix4fv(U.uShadowVP, false, Svp); gl.uniform3fv(U.uShadowEye, Seye); }
+      if (prog === weapP) { gl.uniform3fv(uw.uCamR, R); gl.uniform3fv(uw.uCamU, Up); gl.uniform3fv(uw.uCamF, F); gl.uniform1f(uw.uUsePBR, 0); gl.uniform1f(uw.uOutdoors, 1); }
     }
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.lightTex);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, mirror ? white : tg.refl.t);
     if (!mirror) gl.generateMipmap(gl.TEXTURE_2D);
+    gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, tg.shad ? tg.shad.d : white);
     if (tileOf !== G.map && G.map) { // the map as a picture, one texel a tile, for the ground to ask what it is standing on
       const W = Math.round(G.WORLD_W / G.TS), H = Math.round(G.WORLD_H / G.TS), d = new Uint8Array(W * H * 4);
       for (let i = 0; i < W * H; i++) { d[i * 4] = G.map[i]; d[i * 4 + 3] = 255; }
@@ -1540,12 +1785,48 @@ void main(){
   G.glSign = v => gl.uniform1f(u.uSign, v);                     // 1: neon signs flicker; 2: LED advertising panels
   G.glFacade = function (on, tex) { // building fronts; tex = the sheet of shop signboards
     gl.useProgram(on ? facP : mainP);
-    if (!on) return;
+    if (!on) {
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, inMirror ? white : tg.refl.t);
+      gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, tg.shad ? tg.shad.d : white);
+      gl.activeTexture(gl.TEXTURE0);
+      return;
+    }
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tg.shad ? tg.shad.d : white);
     const T = G.TEXS, ok = !!T && WALLS.every(k => T[k]);
-    if (ok) { WALLS.forEach((k, i) => { gl.activeTexture(gl.TEXTURE8 + i * 2); gl.bindTexture(gl.TEXTURE_2D, T[k].d); gl.activeTexture(gl.TEXTURE9 + i * 2); gl.bindTexture(gl.TEXTURE_2D, T[k].n); }); gl.activeTexture(gl.TEXTURE0); }
+    if (ok) { WALLS.forEach((k, i) => { gl.activeTexture(gl.TEXTURE8 + i * 2); gl.bindTexture(gl.TEXTURE_2D, T[k].d); gl.activeTexture(gl.TEXTURE9 + i * 2); gl.bindTexture(gl.TEXTURE_2D, T[k].n); }); }
+    gl.activeTexture(gl.TEXTURE0);
     gl.uniform1f(ufDet, ok ? 1 : 0);
     gl.uniform4fv(ufWS, WSIZE.map((m, i) => ((ok && T[WALLS[i]].size) || m) * 16.6 * (G.HS || 1))); // a metre is 16.6 units at the old size of people, times their scale now // a metre is 16.6 world units
     if (tex) gl.bindTexture(gl.TEXTURE_2D, tex);
+  };
+  // Dedicated first-person viewmodel pass: near=0.22, undistorted FOV, depthRange [0..0.008] so guns never clip walls or smear in world SSAO.
+  G.glViewmodel = function (on, vmFov) {
+    if (on) {
+      persp(Pvm, vmFov, bw / bh, 0.22, 95); mul(VPvm, Pvm, V);
+      gl.depthRange(0, 0.008);
+      for (const [prog, U] of [[weapP, uw], [skinP, uk], [mainP, u]]) { gl.useProgram(prog); gl.uniformMatrix4fv(U.uVP, false, VPvm); }
+      gl.useProgram(mainP);
+    } else {
+      gl.depthRange(0, 1);
+      for (const [prog, U] of [[weapP, uw], [skinP, uk], [mainP, u]]) { gl.useProgram(prog); gl.uniformMatrix4fv(U.uVP, false, VP); }
+      gl.useProgram(mainP);
+    }
+  };
+  G.drawWeapon = function (m, model, albedo, norm, orm, paint = [1, 1, 1], outdoors = 1) {
+    if (!m || !m.n) return;
+    gl.useProgram(weapP);
+    gl.uniformMatrix4fv(uw.uModel, false, model);
+    gl.uniform3fv(uw.uPaint, paint);
+    gl.uniform1f(uw.uUsePBR, norm || orm ? 1 : 0);
+    gl.uniform1f(uw.uOutdoors, outdoors ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, norm || flatNorm);
+    gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, orm || flatORM);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, albedo || white);
+    gl.bindVertexArray(m.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, m.n);
+    gl.uniformMatrix4fv(uw.uModel, false, IDENT);
+    gl.uniform3f(uw.uPaint, 1, 1, 1);
+    gl.useProgram(mainP);
   };
   G.glLeaf = function (on, tex) { gl.useProgram(on ? leafP : mainP); if (on) gl.bindTexture(gl.TEXTURE_2D, tex); }; // foliage
   G.drawRaw = function (m) { if (m && m.n) { gl.bindVertexArray(m.vao); if (m.ranges) drawCity(m); else gl.drawArrays(gl.TRIANGLES, 0, m.n); } }; // draw without changing texture
@@ -1566,8 +1847,8 @@ void main(){
     gl.bindVertexArray(null);
     return m;
   };
-  G.texAsync = function (url) { // a texture that fills in once its image has decoded
-    const t = G.texData(1, 1, new Uint8Array([150, 125, 110, 255])), im = new Image();
+  G.texAsync = function (url, fallback) { // a texture that fills in once its image has decoded
+    const t = G.texData(1, 1, new Uint8Array(fallback || [150, 125, 110, 255])), im = new Image();
     im.onload = () => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); finish(true, true); };
     im.src = url;
     return t;

@@ -998,8 +998,12 @@
   };
 
   G.rayDistS = (x, y, h, ang, slope, max) => { // the same for a shot that climbs or falls `slope` for every unit it travels: it ends at a wall, a roof or the street
-    const cx = Math.cos(ang), cy = Math.sin(ang);
-    for (let d = 6; d < max; d += 6) { const hh = h + slope * d; if (hh <= 0 || blocks(x + cx * d, y + cy * d, hh)) return d; }
+    const cx = Math.cos(ang), cy = Math.sin(ang), stops = d => { const hh = h + slope * d; return hh <= 0 || blocks(x + cx * d, y + cy * d, hh); };
+    for (let d = 6; d < max; d += 6) if (stops(d)) { // found to within a step; now to within a finger's width, or a hole in a wall sits above or below where the shot was aimed
+      let a = d - 6, b = d;
+      for (let i = 0; i < 6; i++) { const m = (a + b) / 2; if (stops(m)) b = m; else a = m; }
+      return b;
+    }
     return max;
   };
 

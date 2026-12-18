@@ -41,6 +41,7 @@
     return;
   }
   refreshSlots();
+  $('tutChk').checked = !G.tutorialSeen(); // offered ticked until it has been gone through once (js/tutorial.js)
   const snapCamera = () => G.camSnap();
 
   // The mouse turns the camera while it is captured (pointer lock). A browser can refuse to capture it: for a moment (for a
@@ -128,6 +129,8 @@
       !confirm('Replace the saved game in slot ' + G.slot + '? This cannot be undone.')) return;
     crouch = false;
     G.resetWorld(); snapCamera(); resume(); G.audio.start(); G.save();
+    if ($('tutChk').checked) return G.startTutorial(); // the lessons, one at a time (O in the game turns them off, or on)
+    G.endTutorial(true);
     G.msg('Follow the gold marker for the story. Hold Shift to run, C to crouch.', 7);
     G.msg('Your weapons are put away. H, a number key or a click draws one; people notice.', 9);
   }
@@ -254,6 +257,8 @@
       case 'KeyX': G.actFocus(); break;
       case 'KeyH': G.actHolster(); break;
       case 'KeyU': G.toggleView(); break;
+      case 'KeyI': G.tutorialSkip(); break;
+      case 'KeyO': G.tutorialToggle(); break;
       default: {
         const spell = Math.max(['KeyZ', 'KeyT', 'KeyG', 'KeyB', 'KeyY'].indexOf(e.code), ['Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'].indexOf(e.code));
         if (/^Digit[1-5]$/.test(e.code)) G.actSwitch(+e.code.slice(5)); else if (spell >= 0) G.castSpell(spell);
@@ -326,6 +331,7 @@
       { const q = coinAt !== null && now - coinAt > 180 && G.canThrow() ? G.aimPoint() : null; G.coinPreview = q ? G.coinPath(q.x, q.y) : null; } // Q held: where the coin would go
       jumpQ = false;
     }
+    if (G.state === 'play') G.updateTutorial(dt); // (with the map or the journal open as well: opening them is one of the lessons)
     G.render((G.state === 'play' && !reading()) || G.state === 'dead' ? dt : 0);
     requestAnimationFrame(frame);
   }

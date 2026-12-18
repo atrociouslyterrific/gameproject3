@@ -5,7 +5,7 @@
   const key = slot => slot === 1 ? 'tsubaki-save-3' : 'tsubaki-save-3-' + slot;
   const pick = (o, fields) => Object.fromEntries(fields.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   const playerFields = 'yen hp armor coins own sil ammo mag cur up ink slots x y z ang air vz fallTop climb swim sneak ki armed'.split(' ');
-  const siteFields = ['x','y','hp','ang','dead','wi','ko']; // (ko: choked out, not killed; older saves have none, which reads as not)
+  const siteFields = ['x','y','hp','ang','dead','wi','ko','saw']; // (ko: choked out, not killed; older saves have none, which reads as not. saw: has seen her, and can say so — a site knows her only through these)
   const carFields = 'type x y ang hp col speed lights'.split(' ');
   const group = list => list?.map(n => pick(n, ['x','y','hp','ang','dead','ko','wps','mark','look']));
   const status = (message, failed = false) => {
@@ -88,6 +88,7 @@
         // been cleared away; those lists no longer line up, so that crew starts afresh.
         const saved = d.sites?.[i];
         if (saved?.length === c.roster.length) c.roster.forEach((n, j) => Object.assign(n, pick(saved[j], siteFields)));
+        if (c.alerted && !c.roster.some(n => !n.dead && n.saw)) c.roster.forEach(n => { if (!n.dead) n.saw = true; }); // a save from before anyone kept count of who had seen her: they all have
         if (done) G.npcs = G.npcs.filter(n => n !== c.target);
       });
       if (d.lampsOut && G.lampsRestore) G.lampsRestore(d.lampsOut);

@@ -29,6 +29,9 @@
   };
   let eyeOff = null, eyeS = null; // where Tsubaki's head sits relative to her feet, from the pose just drawn, and the same with the jolts taken out
   G.kick = function (a) { cam.rec = Math.min(0.14, cam.rec + a); cam.yaw += (Math.random() - 0.5) * a * 0.7; }; // recoil
+  // A cut tips the view over the way the blade is going (cam.roll, on a spring, so it comes back and settles); the heavy one
+  // straight down dips it instead. dir: 1 = the blade travels to her left, -1 = to her right, 0 = straight down.
+  G.swingRoll = function (dir, heavy) { cam.rollV = (cam.rollV || 0) + dir * 1.15; cam.rec -= heavy ? 0.035 : 0.008; };
   function blockedAt(x, y, z) {
     if (y < G.heightAt(x, z) + 3) return true;
     for (const r of G.roofs) if (!r.open && y < r.h + 3 && x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) return true;
@@ -51,6 +54,12 @@
     cam.h += ((p.z || 0) + (c ? 24 : (p.sneak ? 25 : 32) * HS) - cam.h) * Math.min(1, dt * 9);
     cam.zoom += ((aiming ? 1 : 0) - cam.zoom) * Math.min(1, dt * 10);
     cam.rec *= Math.exp(-dt * 7);
+    { // (the roll of the view: a spring, a little under-damped, so it swings back through level once and stops)
+      const w = 16, n = Math.max(1, Math.ceil(dt * 240)), h = dt / n; let r = cam.roll || 0, v = cam.rollV || 0;
+      for (let i = 0; i < n; i++) { v += (-w * w * r - 1.2 * w * v) * h; r += v * h; }
+      if (Math.abs(r) + Math.abs(v) * 0.05 < 1e-5) r = v = 0;
+      cam.roll = r; cam.rollV = v;
+    }
     const pitch = cam.pitch - cam.rec, cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), bx = -cy * cp, bz = -sy * cp;
     let want = ((c ? 170 : 112 * (0.4 + 0.6 * HS)) + pitch * 30) * (1 - cam.zoom * 0.5);
     for (let s = 10; s <= want; s += 5) if (blockedAt(cam.x + bx * s, cam.h + sp * s, cam.y + bz * s)) { want = Math.max(12, s - 9); break; } // stay out of walls
@@ -70,6 +79,10 @@
       cam.eye[0] = ex; cam.eye[1] = ey; cam.eye[2] = ez;
       cam.at[0] = ex + cy * cp * 50; cam.at[1] = ey - sp * 50; cam.at[2] = ez + sy * cp * 50;
       cam.bas = { f: [cy * cp, -sp, sy * cp], u: [cy * sp, cp, sy * sp], r: [-sy, 0, cy] }; // the line of sight, and up and right of it
+      if (cam.roll) { // tipped over to one side (the same turn the picture itself is given: G.glRoll), so that what is in her hands tips with it
+        const c = Math.cos(cam.roll), s = Math.sin(cam.roll), u = cam.bas.u, r = cam.bas.r;
+        cam.bas.r = [r[0] * c + u[0] * s, r[1] * c + u[1] * s, r[2] * c + u[2] * s]; cam.bas.u = [u[0] * c - r[0] * s, u[1] * c - r[1] * s, u[2] * c - r[2] * s];
+      }
     }
   }
   // Where the crosshair meets the ground, at most `max` from the player.
@@ -86,6 +99,7 @@
   // solved from hand and foot targets with two-bone IK, so one model walks, runs, crouches, aims, climbs and lies dead.
   const O = new G.Batch(32768), D = new G.Batch(2048), A = new G.Batch(1024); // solid things, ground decals, see-through effects
   const mO = G.mesh(null, true), mD = G.mesh(null, true), mA = G.mesh(null, true);
+  const vmO = new G.Batch(4096), vmA = new G.Batch(2048), mVmO = G.mesh(null, true), mVmA = G.mesh(null, true); // dedicated first-person viewmodel emissives & blade trails
   const Lb = new G.Batch(2048), mL = G.mesh(null, true); // added light: dust motes caught in a beam
   const MOTES = Array.from({ length: 260 }, () => [Math.random() * 340, Math.random() * 150, Math.random() * 340, 0.35 + Math.random() * 0.55, Math.random() * 6.28]);
   const wrap = (v, c, s) => c - s / 2 + ((((v - c + s / 2) % s) + s) % s);
@@ -216,42 +230,111 @@
   const BLUED = rgb('#39495d'), BLACKED = rgb('#151b25'), BRIGHT = rgb('#768699'), ONE3 = [1, 1, 1], GUNM = {};
   const CYBER_Y = rgb('#fcee0a'), CYBER_R = rgb('#e02238'), CYBER_C = [0.04, 0.92, 1.0], CYBER_O = [1.0, 0.44, 0.08];
   const metal = c => O.col(c === STEEL ? BLUED : c === GUNBLK ? BLACKED : c === STEEL2 ? BRIGHT : c, c === GUNBLK ? -5 : c === STEEL || c === STEEL2 ? -4 : 0), HOLE = [0.012, 0.012, 0.015], WOODD = [WOODG[0] * 0.55, WOODG[1] * 0.55, WOODG[2] * 0.55];
-  // The guns. `fine` is the one in Tsubaki's own hands: Cyberpunk Power/Tech firearms with glowing rails, reflex optics,
-  // and a live emissive digital ammo bar on the back plate facing the shooter.
-  // Local coordinates of each aperture and muzzle, measured from the grip.
-  // Rear face of each receiver and the height above the stock for its magazine display.
-  const ammoPanel = { pistol: [-0.38, 0.81], smg: [-1.13, 0.98], shotgun: [-0.88, 0.84], rifle: [-0.88, 0.93] };
-  const sights={pistol:[.45,1.26],smg:[.9,1.32],shotgun:[1.3,1.21],rifle:[2.1,1.64]};
-  const muzzles={pistol:[3.78,6.68,.8],smg:[5.95,8.9,.55],shotgun:[11.54,11.54,.74],rifle:[13.2,16.5,.66]};
-  function gun(id, sil, fine) {
-    if (!fine) { gunPlain(id, sil); return; }
-    const key = id + (sil ? '+' : '') + (cam.fpOn ? 'fp' : '');
-    let m = GUNM[key];
-    if (!m) {
-      const sv = [gH, gg, gu, gr, gS], n0 = O.n;
-      gH = [0, 0, 0]; gg = [1, 0, 0]; gu = [0, 1, 0]; gr = [0, 0, 1]; gS = 1;
-      gunFine(id, sil);
-      m = GUNM[key] = G.mesh({ a: O.a.slice(n0 * 13, O.n * 13), n: O.n - n0 });
-      O.n = n0; [gH, gg, gu, gr, gS] = sv;
+  // The guns. Sculpted Blender PBR firearms (G.Weapons) with live animated mechanical parts (slide/bolt blowback &
+  // empty lockback, shotgun pump cycling, reload magazine drop/insert), reflex/scope optics, and live rear digital ammo bars.
+  const ammoPanel = { pistol: [-0.49, 0.80], smg: [-1.18, 0.90], shotgun: [-0.92, 0.84], rifle: [-1.00, 0.90] };
+  const sights = { pistol: [0.58, 1.28], smg: [0.90, 1.35], shotgun: [1.30, 1.24], rifle: [2.10, 1.62] };
+  const muzzles = { pistol: [3.84, 6.72, 0.78], smg: [5.98, 8.92, 0.58], shotgun: [11.54, 11.54, 0.74], rifle: [13.45, 16.58, 0.68] };
+  const ports = { pistol: [1.98, 0.88, 0.25], smg: [2.25, 0.72, 0.34], shotgun: [1.82, 0.64, 0.36], rifle: [1.95, 0.72, 0.36] };
+  const weapAnchor = (id, key, fb) => { const a = G.Weapons && G.Weapons.anchors && G.Weapons.anchors(id); return a && a[key] ? a[key] : fb; };
+  const worldFov = () => (cam.fpOn ? 1.14 : 0.96) - cam.zoom * (cam.fpOn ? 0.3 : 0.24) + (G.player.rec ? G.player.rec.punch : 0);
+  const viewFov = () => 0.88 - cam.zoom * 0.18 + (G.player.rec ? G.player.rec.punch * 0.45 : 0);
+  function vmToWorld(p, fovW, fovV) {
+    const B = cam.bas, e = cam.eye;
+    const dx = p[0] - e[0], dy = p[1] - e[1], dz = p[2] - e[2];
+    const f = dx * B.f[0] + dy * B.f[1] + dz * B.f[2], u = dx * B.u[0] + dy * B.u[1] + dz * B.u[2], r = dx * B.r[0] + dy * B.r[1] + dz * B.r[2];
+    const s = Math.tan(fovW * 0.5) / Math.tan(fovV * 0.5);
+    return [e[0] + B.f[0] * f + (B.u[0] * u + B.r[0] * r) * s, e[1] + B.f[1] * f + (B.u[1] * u + B.r[1] * r) * s, e[2] + B.f[2] * f + (B.u[2] * u + B.r[2] * r) * s];
+  }
+  function pumpOffset(e, id) {
+    if (id !== 'shotgun') return 0;
+    const sa = e.shotId === 'shotgun' ? G.time - (e.shotAt ?? -9) : 9;
+    if (sa <= 0.2 || sa >= 0.56) return 0;
+    return -1.55 * Math.pow(Math.sin(Math.PI * ((sa - 0.2) / 0.36)), 1.35);
+  }
+  const weapDraws = [], vmDraws = [];
+  function gun(id, sil, fine, isFP = false, outdoors = 1) {
+    const W = G.Weapons && G.Weapons.get && G.Weapons.get(id);
+    if (W) {
+      const dst = isFP ? vmDraws : weapDraws, p = G.player;
+      const matOf = (dx = 0, dy = 0, dz = 0) => new Float32Array([
+        gg[0], gg[1], gg[2], 0, gu[0], gu[1], gu[2], 0, gr[0], gr[1], gr[2], 0,
+        gH[0] + gg[0] * dx + gu[0] * dy + gr[0] * dz,
+        gH[1] + gg[1] * dx + gu[1] * dy + gr[1] * dz,
+        gH[2] + gg[2] * dx + gu[2] * dy + gr[2] * dz, 1,
+      ]);
+      const pushPart = (mesh, dx = 0, dy = 0, dz = 0) => {
+        if (mesh) dst.push({ mesh, model: matOf(dx, dy, dz), albedo: W.tex.albedo, norm: W.tex.norm, orm: W.tex.orm, paint: ONE3, outdoors });
+      };
+      let slideX = 0, magY = 0, pumpX = 0;
+      if (fine) {
+        const sa = p.shotId === id ? G.time - (p.shotAt ?? -9) : 9;
+        pumpX = pumpOffset(p, id);
+        if (id === 'pistol') {
+          if (sa >= 0 && sa < 0.12) slideX = sa < 0.025 ? -0.95 * (sa / 0.025) : -0.95 * (1 - (sa - 0.025) / 0.095);
+          if (p.mag.pistol <= 0 && p.reloadT <= 0) slideX = Math.min(slideX, -0.92); // slide locks open when empty
+        } else if (id === 'smg') {
+          if (sa >= 0 && sa < 0.075) slideX = -0.68 * Math.sin(Math.PI * (sa / 0.075));
+        } else if (id === 'shotgun') {
+          slideX = pumpX * 0.48;
+        } else if (id === 'rifle') {
+          if (sa > 0.28 && sa < 0.68) slideX = -0.85 * Math.sin(Math.PI * ((sa - 0.28) / 0.4));
+        }
+        if (p.reloadT > 0 && id !== 'shotgun') {
+          const ru = clamp(1 - p.reloadT / G.WEAPONS[id].reload, 0, 1);
+          if (ru > 0.08 && ru < 0.86) {
+            magY = ru < 0.44 ? -2.35 * ease((ru - 0.08) / 0.36) : ru < 0.58 ? -2.35 : -2.35 * (1 - ease((ru - 0.58) / 0.28));
+          }
+        }
+      }
+      pushPart(W.parts.body);
+      pushPart(W.parts.slide, slideX, 0, 0);
+      pushPart(W.parts.mag, 0, magY, 0);
+      pushPart(W.parts.pump, pumpX, 0, 0);
+      if (sil && W.parts.sil) pushPart(W.parts.sil);
+    } else if (!fine) { gunPlain(id, sil); return; }
+    else {
+      const key = id + (sil ? '+' : '') + (cam.fpOn ? 'fp' : '');
+      let m = GUNM[key];
+      if (!m) {
+        const sv = [gH, gg, gu, gr, gS], n0 = O.n;
+        gH = [0, 0, 0]; gg = [1, 0, 0]; gu = [0, 1, 0]; gr = [0, 0, 1]; gS = 1;
+        gunFine(id, sil);
+        m = GUNM[key] = G.mesh({ a: O.a.slice(n0 * 13, O.n * 13), n: O.n - n0 });
+        O.n = n0; [gH, gg, gu, gr, gS] = sv;
+      }
+      (isFP ? vmDraws : weapDraws).push({ mesh: m, model: new Float32Array([gg[0], gg[1], gg[2], 0, gu[0], gu[1], gu[2], 0, gr[0], gr[1], gr[2], 0, gH[0], gH[1], gH[2], 1]), paint: ONE3, outdoors });
     }
-    carDraws.push({ mesh: m, model: new Float32Array([gg[0], gg[1], gg[2], 0, gu[0], gu[1], gu[2], 0, gr[0], gr[1], gr[2], 0, gH[0], gH[1], gH[2], 1]), paint: ONE3 });
+    if (!fine) return;
+    const B = isFP ? vmO : O;
     const frac = clamp(G.player.mag[id] / G.WEAPONS[id].mag, 0, 1);
     const color = frac <= 0.25 ? CYBER_R : frac <= 0.5 ? CYBER_O : CYBER_C;
-    const [x, y] = ammoPanel[id];
+    const ap = weapAnchor(id, 'ammoPanel', ammoPanel[id]), ax = ap[0] - 0.015, ay = ap[1];
     for (let i = 0; i < 5; i++) {
-      const on = frac > i / 5, z = (i - 2) * 0.081;
-      O.col(on || !frac ? color : BLUED, on ? 1.7 : !frac ? 0.32 : 0.04);
-      O.quad(...gp(x, y+0.047, z-0.031), ...gp(x, y+0.047, z+0.031),
-             ...gp(x, y-0.047, z+0.031), ...gp(x, y-0.047, z-0.031), -gg[0]/gS, -gg[1]/gS, -gg[2]/gS);
+      const on = frac > i / 5, z = (i - 2) * 0.072;
+      B.col(on || !frac ? color : BLUED, on ? 1.75 : !frac ? 0.35 : 0.05);
+      B.quad(...gp(ax, ay + 0.044, z - 0.027), ...gp(ax, ay + 0.044, z + 0.027),
+             ...gp(ax, ay - 0.044, z + 0.027), ...gp(ax, ay - 0.044, z - 0.027), -gg[0] / gS, -gg[1] / gS, -gg[2] / gS);
     }
-    if(sights[id]){
-      const [a,h]=sights[id];
-      O.col(G.aiming?CYBER_C:CYBER_R,G.aiming?2.2:1.1);
-      orb(gp(a,h),.016*gS,6,3);
-      for(let i=0;i<16;i++){
-        if(i%4===0) continue;
-        const pt=j=>gp(a,h+.078*Math.sin(TAU*j/16),.078*Math.cos(TAU*j/16));
-        tube(pt(i),pt(i+1),.006*gS,.006*gS,3);
+    const sg = weapAnchor(id, 'sight', sights[id]);
+    if (sg) {
+      const a = sg[0], h = sg[1], cRet = G.aiming ? CYBER_C : CYBER_R, emRet = G.aiming ? 2.3 : 1.15;
+      B.col(cRet, emRet);
+      const dotR = (id === 'rifle' ? 0.011 : 0.014) * gS, sc = gp(a, h);
+      B.ball(sc[0], sc[1], sc[2], 0, dotR, 0, dotR, 0, 0, 0, 0, dotR, 6, 3);
+      const rad = id === 'rifle' ? 0.145 : 0.072;
+      for (let i = 0; i < 16; i++) {
+        if (i % 4 === 0) continue;
+        const p0 = gp(a, h + rad * Math.sin((TAU * i) / 16), rad * Math.cos((TAU * i) / 16));
+        const p1 = gp(a, h + rad * Math.sin((TAU * (i + 1)) / 16), rad * Math.cos((TAU * (i + 1)) / 16));
+        B.tube(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.005 * gS, 0.005 * gS, 3);
+      }
+      if (id === 'rifle') { // fine Kiroshi mil-dot sniper stadia inside the hollow scope bore
+        const stadia = [[0, 0.045, 0, 0.24], [0, -0.045, 0, -0.24], [0.045, 0, 0.24, 0], [-0.045, 0, -0.24, 0]];
+        for (const [y0, z0, y1, z1] of stadia) {
+          const p0 = gp(a, h + y0, z0), p1 = gp(a, h + y1, z1);
+          B.tube(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.004 * gS, 0.004 * gS, 3);
+        }
       }
     }
   }
@@ -431,36 +514,45 @@
   // and glowing thermal emitter collar. `blood` (0..1) reddens the steel after a cut.
   // Cutting edge samples in the packed scan's longitudinal and lateral axes.
   const edgeProfile=[[.49,-.243],[2.429,-.275],[4.362,-.263],[6.279,-.199],[7.941,-.103],[9.34,.043],[10.779,.217],[11.045,.264],[11.292,.353],[11.396,.417],[11.475,.492],[11.529,.572],[11.559,.696]];
-  function sword(len, blood = 0) {
+  function sword(len, blood = 0, isFP = false, outdoors = 1) {
     const scan = G.Props && G.Props.parts && G.Props.parts('katana');
     const pulse = 0.88 + 0.12 * Math.sin(G.time * 14);
+    const B = isFP ? vmO : O;
+    const bTube = (p, q, r0, r1, seg) => B.tube(p[0], p[1], p[2], q[0], q[1], q[2], r0, r1, seg);
+    const bRod = (a0, b0, a1, b1, r0, r1 = r0) => bTube(gp(a0, b0), gp(a1, b1), r0 * gS, r1 * gS, rodSeg);
+    const bPart = (a, b, la, lb, lc, c = 0) => { const p = gp(a, b, c); B.obox(p[0], p[1], p[2], gg[0] * la, gg[1] * la, gg[2] * la, gu[0] * lb, gu[1] * lb, gu[2] * lb, gr[0] * lc, gr[1] * lc, gr[2] * lc); };
+    const bBar = (a0, b0, a1, b1, hw, ht, c = 0) => {
+      const p = gp((a0 + a1) / 2, (b0 + b1) / 2, c), la = (a1 - a0) / 2, lb = (b1 - b0) / 2, l = Math.hypot(la, lb) || 1, pa = (-lb / l) * ht, pb = (la / l) * ht;
+      B.obox(p[0], p[1], p[2], gg[0] * la + gu[0] * lb, gg[1] * la + gu[1] * lb, gg[2] * la + gu[2] * lb, gg[0] * pa + gu[0] * pb, gg[1] * pa + gu[1] * pb, gg[2] * pa + gu[2] * pb, gr[0] * hw, gr[1] * hw, gr[2] * hw);
+    };
     if (scan) {
       const sa = (len + 0.75) / 11.56, sc = Math.min(sa, 1.25), paint = [1 - 0.25 * blood, 1 - 0.88 * blood, 1 - 0.9 * blood];
       const m = new Float32Array([gu[0] * sc, gu[1] * sc, gu[2] * sc, 0, gg[0] * sa, gg[1] * sa, gg[2] * sa, 0, -gr[0] * sc, -gr[1] * sc, -gr[2] * sc, 0, gH[0] + gg[0], gH[1] + gg[1], gH[2] + gg[2], 1]);
-      for (const p of scan) carDraws.push({ mesh: p.near, model: m, paint, tex: p.tex });
+      const dst = isFP ? vmDraws : weapDraws;
+      for (const p of scan) dst.push({ mesh: p.near, model: m, albedo: p.tex, norm: null, orm: null, paint, outdoors });
       // Superheated thermal cutting edge & glowing heat-emitter collar riding cleanly along the scanned blade
-      O.col([1, 0.28, 0.04], 2.4 * pulse); rod(1.18, 0.02, 1.68, 0.02, 0.34, 0.30);
+      B.col([1, 0.28, 0.04], 2.4 * pulse); bRod(1.18, 0.02, 1.68, 0.02, 0.34, 0.30);
       for(let i=1;i<edgeProfile.length;i++){
         const [a,u]=edgeProfile[i-1], [b,v]=edgeProfile[i];
-        O.col([1,.07,.012],2.2*pulse);
-        bar(1+a*sa,u*sc,1+b*sa,v*sc,.046*sc,.05*sc);
-        O.col([1,.48,.035],3.1*pulse);
-        bar(1+a*sa,(u-.04)*sc,1+b*sa,(v-.04)*sc,.048*sc,.016*sc);
+        B.col([1,.07,.012],2.2*pulse);
+        bBar(1+a*sa,u*sc,1+b*sa,v*sc,.046*sc,.05*sc);
+        B.col([1,.48,.035],3.1*pulse);
+        bBar(1+a*sa,(u-.04)*sc,1+b*sa,(v-.04)*sc,.048*sc,.016*sc);
       }
       for(let j=0;j<5;j++) {
-        O.col(CYBER_O,1.65*pulse);
-        part(1+(1+j*.52)*sa,.19*sc,.14*sa,.038*sc,.094*sc);
+        B.col(CYBER_O,1.65*pulse);
+        bPart(1+(1+j*.52)*sa,.19*sc,.14*sa,.038*sc,.094*sc);
       }
       return;
     }
-    O.col(rgb('#1a0c10')); rod(-3.4, 0, 1, 0, 0.3, 0.27);
-    O.col(CYBER_R, 0.8); rod(-3.55, 0, -3.3, 0, 0.34); rod(1, 0, 1.22, 0, 0.9);
-    O.col([1, 0.32, 0.05], 2.4 * pulse); rod(1.22, 0, 1.75, 0, 0.32);
+    B.col(rgb('#1a0c10')); bRod(-3.4, 0, 1, 0, 0.3, 0.27);
+    B.col(CYBER_R, 0.8); bRod(-3.55, 0, -3.3, 0, 0.34); bRod(1, 0, 1.22, 0, 0.9);
+    B.col([1, 0.32, 0.05], 2.4 * pulse); bRod(1.22, 0, 1.75, 0, 0.32);
     const steel = [BLADE[0] * (1 - 0.55 * blood) + 0.3 * blood, BLADE[1] * (1 - 0.85 * blood), BLADE[2] * (1 - 0.82 * blood)], N = 10;
     for (let i = 0; i < N; i++) {
       const t = (i + 0.5) / N, a = 1.75 + len * t, wd = (0.44 - t * 0.14) * (i === N - 1 ? 0.6 : 1), y = 0.55 * t * t;
-      O.col(steel, 0.25); part(a, y + wd * 0.2, len / (2 * N) + 0.2, wd * 0.72, 0.07);
-      O.col([1, 0.32 + 0.22 * (1 - t), 0.05], 3.2 * pulse); part(a, y - wd * 0.68, len / (2 * N) + 0.2, wd * 0.32, 0.045);
+      B.col(steel, 0.25); bPart(a, y + wd * 0.2, len / (2 * N) + 0.2, wd * 0.72, 0.07);
+      B.col([1, 0.32 + 0.22 * (1 - t), 0.05], 3.2 * pulse); bPart(a, y - wd * 0.68, len / (2 * N) + 0.2, wd * 0.32, 0.045);
     }
   }
   const lerp3 = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
@@ -492,21 +584,24 @@
   // Work out where the blade is this frame: e._bl.h (the right hand), .d (the way it points), .u (the way its back faces), .two
   // (both hands), measured from the chest — or from the eye in first person — and how the trunk moves with it. Returns its length.
   function blade(e, w, wid, sw, st, dt, o) {
-    const BL = e._bl, fp = !!cam.fpOn, H = fp ? HOLD.fp : HOLD.tp, q = sw / (w.cd + 0.14);
+    // A cut is timed in seconds, not as a share of the swing: the blade is raised by t0, through by t1, and half-way between
+    // — crossing whatever is in front of her — w.hitAt after the swing began, which is the moment player.js has it land.
+    const BL = e._bl, fp = !!cam.fpOn, H = fp ? HOLD.fp : HOLD.tp, q = sw / (w.cd + 0.14), hitAt = w.hitAt || 0.1, t0 = hitAt * 0.45, t1 = hitAt * 1.55;
     let [P, Dv, U, two] = H.stand, k = 13, tw = 0, ln = 0;
     BL.trail = null;
     if (e.leap) { // dropping on someone: the point goes down first
       const u = clamp(e.leap.t / e.leap.dur, 0, 1);
       P = lerp3(H.leap[0], H.leap[1], ease(clamp((u - 0.5) / 0.5, 0, 1))); Dv = H.leap[2]; U = H.leap[3]; ln = 0.35 * u; k = 40; two = !fp;
     } else if (q < 1 && !st.climb) {
-      const C = (fp ? FCUTS : CUTS)[(e.swingN + (wid === 'odachi' ? 1 : 2)) % 3], g = ease(clamp((q - 0.12) / 0.3, 0, 1));
+      // which cut: of three that run together it is the one player.js says (down across, back across, straight down); a cut made any other way takes them in turn
+      const C = (fp ? FCUTS : CUTS)[e.swingCutN === e.swingN ? e.swingCut : (e.swingN + (wid === 'odachi' ? 1 : 2)) % 3], g = ease(clamp((sw - t0) / (t1 - t0), 0, 1));
       if (q < 0.68) { // up, through, and held for a moment where it ends
-        P = bez(C.p[0], C.p[1], C.p[2], g); Dv = bez(C.d[0], C.d[1], C.d[2], g); U = C.u; k = q < 0.12 ? 55 : 999; two = !fp; // seen through her eyes it is one-handed, or her own arms would be all she saw
+        P = bez(C.p[0], C.p[1], C.p[2], g); Dv = bez(C.d[0], C.d[1], C.d[2], g); U = C.u; k = sw < t0 ? 90 : 999; two = !fp; // seen through her eyes it is one-handed, or her own arms would be all she saw
         tw = C.tw[0] + (C.tw[1] - C.tw[0]) * g; ln = C.ln[0] + (C.ln[1] - C.ln[0]) * g;
         const b = Math.sin((Math.PI * q) / 0.68);
         if (!fp) o.hip = [-0.9 * b, -1.7 * b, 0]; // the weight drops and goes in behind it (the hips are moved in the skeleton's own axes: up, back, right)
       }
-      if (q > 0.12 && q < 0.72) BL.trail = { C, g, a: q < 0.42 ? 1 : 1 - (q - 0.42) / 0.3 };
+      if (sw > t0 && q < 0.72) BL.trail = { C, g, a: sw < t1 + 0.05 ? 1 : Math.max(0, 1 - (sw - t1 - 0.05) / 0.17) };
     } else if (BL.t < 0.3 || BL.out < 1) { // out of the scabbard, or back into it: the same path one way or the other
       const u = ease(BL.out < 1 ? clamp(1 - BL.out / 0.3, 0, 1) : BL.t / 0.3), S = H.stand;
       P = bez(H.hip[0], H.hip[1], S[0], u); Dv = bez(H.scab[0], H.scab[1], S[1], u); U = lerp3([0.2, 1, 0], S[2], u); two = S[3] && u > 0.8 && BL.out > 1; k = 999; tw = 0.35 * (1 - u);
@@ -521,10 +616,11 @@
   }
   // The sword where grip() has put it, and the path it has just swept hanging in the air for a moment. `org` and `to` say what
   // the cut was measured from: the chest and the body's own directions, or the eye and the line of sight.
-  function bladeDraw(e, len, org, to) {
-    sword(len, clamp(1 - (G.time - (e.bloodAt === undefined ? -99 : e.bloodAt)) / 9, 0, 1));
+  function bladeDraw(e, len, org, to, isFP = false, outdoors = 1) {
+    sword(len, clamp(1 - (G.time - (e.bloodAt === undefined ? -99 : e.bloodAt)) / 9, 0, 1), isFP, outdoors);
     const tr = e._bl.trail;
     if (!tr) return;
+    const AB = isFP ? vmA : A;
     const C = tr.C, g0 = Math.max(0, tr.g - 0.5), n = 18, r0 = 1.75 + len * 0.45, r1 = 1.75 + len;
     let pb = null, pt = null;
     for (let i = 0; i <= n; i++) {
@@ -532,18 +628,18 @@
       const b = add(org, to([hp[0] + hd[0] * r0, hp[1] + hd[1] * r0, hp[2] + hd[2] * r0])), t = add(org, to([hp[0] + hd[0] * r1, hp[1] + hd[1] * r1, hp[2] + hd[2] * r1]));
       if (pb) {
         const w = Math.pow(i / n, 2.0);
-        A.col([1, 0.26, 0.06], 2.6, 0.34 * tr.a * w); A.quad(pb[0], pb[1], pb[2], b[0], b[1], b[2], t[0], t[1], t[2], pt[0], pt[1], pt[2], 0, 1, 0);
+        AB.col([1, 0.26, 0.06], 2.6, 0.34 * tr.a * w); AB.quad(pb[0], pb[1], pb[2], b[0], b[1], b[2], t[0], t[1], t[2], pt[0], pt[1], pt[2], 0, 1, 0);
         const mid = lerp3(b, t, 0.9), pmid = lerp3(pb, pt, 0.9);
-        A.col([1, 0.82, 0.32], 3.8, 0.32 * tr.a * w); A.quad(pmid[0], pmid[1], pmid[2], mid[0], mid[1], mid[2], t[0], t[1], t[2], pt[0], pt[1], pt[2], 0, 1, 0);
-        A.col([.18,.91,1],3.2,.68*tr.a*w);
-        A.quad(...lerp3(pb,pt,.98),...lerp3(b,t,.98),...t,...pt,0,1,0);
+        AB.col([1, 0.82, 0.32], 3.8, 0.32 * tr.a * w); AB.quad(pmid[0], pmid[1], pmid[2], mid[0], mid[1], mid[2], t[0], t[1], t[2], pt[0], pt[1], pt[2], 0, 1, 0);
+        AB.col([.18,.91,1],3.2,.68*tr.a*w);
+        AB.quad(...lerp3(pb,pt,.98),...lerp3(b,t,.98),...t,...pt,0,1,0);
         if(i%2===0) {
           const age=1-i/n, spark=lerp3(t,pt,.35);
           spark[1]+=age*(2+Math.sin(i*7)*4-5*age);
           const tail=lerp3(spark,pt,.54);
           tail[1]+=.26;
-          A.col([1,.23,.035],4,tr.a*(1-age));
-          A.tri(...spark,...tail,spark[0],spark[1]+.13,spark[2],0,1,0);
+          AB.col([1,.23,.035],4,tr.a*(1-age));
+          AB.tri(...spark,...tail,spark[0],spark[1]+.13,spark[2],0,1,0);
         }
       }
       pb = b; pt = t;
@@ -562,26 +658,55 @@
 
   // First person: whatever she holds is brought up in front of the eye. Places are (ahead, up, right) along the line of sight,
   // eased from one to the next so that a weapon is raised, lowered and swung rather than jumping about.
-  const fpS = { R: [5, -7, 2.5], g: [1, -0.3, 0], up: 0, id: null }, fpSt = PE.store();
-  let fpChar = null, fpMuzzle = null, armLen = 0;
+  const fpS = { R: [5, -7, 2.5], g: [1, -0.3, 0], up: 0, id: null, far: 200 / HS }, fpSt = PE.store(); // (far: how far off the spot the barrel is pointed at is; see fpHold)
+  let fpChar = null, fpHasWeap = false, fpMuzzle = null, tpMuzzle = null, armLen = 0; // (the muzzle of the gun in Tsubaki's hands as it was last drawn: through her own eyes, and seen from behind)
   const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  function fpHold(e, w, wid, aim, melee, kickB, dt) { // sets fpS.R (the right hand) and fpS.g (which way the weapon points); returns where the left hand goes along the weapon, if it helps
-    const zm = cam.zoom, rl = !melee && e.reloadT > 0 ? Math.sin(Math.PI * clamp(1 - e.reloadT / w.reload, 0, 1)) : 0;
-    let R, g, L = null, fast = 16;
+  function fpHold(e, w, wid, aim, melee, dt) { // sets fpS.R (the right hand) and fpS.g (which way the weapon points), and fpS.Rk, fpS.gk and fpS.roll (the same with the kick of a shot and the lag of a turn added: what is drawn); returns where the left hand goes along the weapon, if it helps
+    // zm: how far the weapon has come up to the eye. It is there, exactly, a little before the view has finished closing in
+    // (cam.zoom creeps up on 1 and never arrives), so that the sight is on the middle of the screen by the time the drawn
+    // crosshair has faded out (hud.js), and stays there.
+    const zs = Math.min(1, cam.zoom / 0.82), zm = zs * zs * (3 - 2 * zs), rl = !melee && e.reloadT > 0 ? Math.sin(Math.PI * clamp(1 - e.reloadT / w.reload, 0, 1)) : 0;
+    let R, g, L = null, fast = 16 + 24 * zm;
     fpS.up += ((aim ? 1 : 0) - fpS.up) * Math.min(1, dt * 12);
-    if (melee) { R = add(e._bl.h, [1,0,0], 0.85); g = e._bl.d; fast = 999; if (e._bl.two) L = [-2.4, 0, 0]; fpS.id = wid; } // a blade: blade() has already worked out the stance, the draw and the cuts
-    else if (wid === 'pistol') { // low at her side, raised to fire, or lined up under the crosshair
-      R = mix(mix([5.85, -2.48, 2.52], [5.6, -2.05, 1.9], fpS.up), [7.65, -sights.pistol[1], 0], zm); g = [1, -0.14 * (1 - fpS.up) * (1 - zm), -0.27 * (1 - zm)]; // fired one-handed
-    } else { // a long gun: the sights (or the scope) come up to just under the crosshair, and the other hand goes under the fore-end
-      const top = sights[wid][1];
-      R = mix(mix([5.92, -2.22, 2.52], [6, -2.14, 2.14], fpS.up), [7.1, -top, 0], zm); g = [1, -0.12 * (1 - fpS.up) * (1 - zm), -0.24 * (1 - zm)];
-      L = wid === 'smg' ? [2.04,-0.76,0] : wid === 'shotgun' ? [5.7,0.04,0] : [4.65,0.13,0];
+    if (!melee && dt > 0) {
+      const f = cam.bas.f, hl = Math.hypot(f[0], f[2]) || 1e-6, d = G.rayDistS(cam.eye[0], cam.eye[2], cam.eye[1], Math.atan2(f[2], f[0]), f[1] / hl, 200 * hl) / hl;
+      fpS.far += (clamp(d, 36, 200) / HS - fpS.far) * Math.min(1, dt * 8);
+    }
+    const mAnc = !melee ? weapAnchor(wid, 'muzzle', [muzzles[wid][0], muzzles[wid][2], 0]) : null;
+    const sAnc = !melee ? weapAnchor(wid, 'sight', [sights[wid][0], sights[wid][1], 0]) : null;
+    const toward = R => { const d = fpS.far - R[0], bore = mAnc[1]; return [1, (-(R[1] + bore) / d) * (1 - zm), (-R[2] / d) * (1 - zm)]; };
+    if (melee) { R = add(e._bl.h, [1,0,0], 0.85); g = e._bl.d; fast = 999; if (e._bl.two) L = [-2.4, 0, 0]; fpS.id = wid; }
+    else if (wid === 'pistol') { // framed cleanly for the undistorted dedicated viewmodel FOV, zeroed dead-center on ADS
+      R = mix(mix([6.35, -1.96, 1.92], [6.15, -1.68, 1.52], fpS.up), [7.85, -sAnc[1], 0], zm); g = toward(R);
+    } else {
+      const hip = wid === 'smg' ? [6.65, -1.86, 2.02] : wid === 'shotgun' ? [6.75, -1.86, 2.08] : [6.65, -1.98, 2.12];
+      const upR = wid === 'smg' ? [6.55, -1.78, 1.72] : wid === 'shotgun' ? [6.65, -1.78, 1.78] : [6.55, -1.88, 1.82];
+      const adsX = wid === 'smg' ? 7.55 : wid === 'shotgun' ? 7.45 : 7.25;
+      R = mix(mix(hip, upR, fpS.up), [adsX, -sAnc[1], 0], zm); g = toward(R);
+      const fg = weapAnchor(wid, 'foregrip', wid === 'smg' ? [2.04, -0.78, 0] : wid === 'shotgun' ? [6.0, 0.08, 0] : [4.8, 0.12, 0]);
+      L = [fg[0] + pumpOffset(e, wid), fg[1], fg[2]];
     }
     if (rl) { R = [R[0], R[1] - 1.5 * rl, R[2]]; g = [g[0], g[1] + 0.45 * rl, g[2] - 0.3 * rl]; L = [0.3, -1.5, -0.2]; } // reloading: the muzzle comes up and the other hand goes to the magazine
-    R = [R[0] - kickB * 0.9, R[1] + Math.sin(e._ph * 2) * 0.1 * e._amt * (1-zm), R[2] + Math.cos(e._ph) * 0.14 * e._amt * (1-zm)]; g = [g[0], g[1] + kickB * 0.22, g[2]];
+    { // her stride sways it, and when she stands still her breathing does, slowly (neither once it is up at her eye)
+      const still = 1 - Math.min(1, e._amt), br = G.time * 1.9, loose = 1 - zm;
+      R = [R[0], R[1] + (Math.sin(e._ph * 2) * 0.1 * e._amt + Math.sin(br) * 0.045 * still) * loose, R[2] + (Math.cos(e._ph) * 0.14 * e._amt + Math.sin(br * 0.5 + 1) * 0.03 * still) * loose];
+      if (!melee) g = [g[0], g[1] + Math.sin(br + 0.6) * 0.004 * still * loose, g[2]];
+    }
     if (fpS.id !== wid) { fpS.id = wid; fpS.R = [R[0] - 1, R[1] - 4.5, R[2] + 0.6]; fpS.g = g; } // a weapon just drawn comes up from below
     const k = Math.min(1, dt * fast);
     fpS.R = mix(fpS.R, R, k); fpS.g = mix(fpS.g, g, k);
+    // On top of the hold, and not eased as it is (a kick has to be sharp):
+    // · what is in her hands lags behind a quick turn of the head and catches up — hardly at all down the sights;
+    // · the kick of a shot, from the spring in player.js: back along the barrel, the muzzle up and a little aside, a roll in
+    //   the hand. At rest all of it is exactly nothing, so the sights come back to the middle of the screen.
+    let dy = cam.yaw - (fpS.ly === undefined ? cam.yaw : fpS.ly), dp = cam.pitch - (fpS.lp === undefined ? cam.pitch : fpS.lp);
+    dy = clamp(Math.atan2(Math.sin(dy), Math.cos(dy)), -0.25, 0.25); dp = clamp(dp, -0.25, 0.25); fpS.ly = cam.yaw; fpS.lp = cam.pitch;
+    if (dt > 0) { const keep = Math.exp(-dt * 11); fpS.sy = clamp(((fpS.sy || 0) + dy) * keep, -0.07, 0.07); fpS.sp = clamp(((fpS.sp || 0) + dp) * keep, -0.05, 0.05); if (Math.abs(fpS.sy) < 1e-5) fpS.sy = 0; if (Math.abs(fpS.sp) < 1e-5) fpS.sp = 0; }
+    const lag = melee ? 0.6 : 1 - 0.93 * zm, sy = (fpS.sy || 0) * lag, sp = (fpS.sp || 0) * lag, rc = !melee && e.rec ? e.rec : null;
+    const kz = rc ? rc.posZ : 0, kp = rc ? rc.pitchKick : 0, ky = rc ? rc.yawKick : 0;
+    fpS.Rk = [fpS.R[0] - kz, fpS.R[1] + sp * 4 + kp * 0.8, fpS.R[2] - sy * 5 + ky * 0.6];
+    fpS.gk = melee ? fpS.g : [fpS.g[0], fpS.g[1] + sp * 0.4 + kp, fpS.g[2] - sy * 0.5 + ky];
+    fpS.roll = (rc ? rc.rollKick : 0) + sy * 0.9;
     return L;
   }
 
@@ -760,25 +885,26 @@
 
     let up = null, ut = G.time, hands = null, elbows = null, draw = null; // the upper body: a clip, and hands placed on top of it
     const extra = [];                                                     // smaller things in the hands, drawn once we know where they ended up
-    const near = wid === 'smg' ? 2.2 : 0, kickB = isP && w && !melee ? Math.max(0, e.cd / w.cd - 0.4) : 0;
+    const outdoors = G.underRoof && G.underRoof(e.x, e.y, z) ? 0 : 1;
+    const near = wid === 'smg' ? 2.2 : 0, rcl = isP && w && !melee && e.rec ? e.rec : null, kickB = rcl ? rcl.posZ : 0, kickP = rcl ? rcl.pitchKick * 0.5 : 0;
     if (w && !melee) {
       if (isP && e.reloadT > 0) { up = 'Pistol_Reload'; ut = (1 - e.reloadT / w.reload) * PE.clips.Pistol_Reload.dur; }
       else if (aim) { up = isP && e.cd > w.cd * 0.35 ? 'Pistol_Shoot' : 'Pistol_Aim_Neutral'; ut = up === 'Pistol_Shoot' ? (1 - e.cd / w.cd) * 0.5 : 0; }
-      else if (ready || (isP && cam.fpOn)) up = 'Pistol_Idle_Loop'; // Tsubaki lets the pistol hang at her side until she aims (seen through her eyes the clip is there for the fingers: they stay closed on the grip)
-      if (wid !== 'pistol') { // long guns: the clip gives the stance, the hands go onto the weapon
+      else if (ready || (isP && cam.fpOn)) up = 'Pistol_Idle_Loop';
+      if (wid !== 'pistol') {
         hands = aim ? [[8.6 - near - kickB, 2.9, 0.7], [3.4 - kickB, 2.5, 1.9]] : [[6.6 - near, -3.1, -0.3], [2.3, -3.8, 2.3]];
         if (isP && e.reloadT > 0) hands[0] = [hands[1][0] + 1.8, hands[1][1] - 1.9, hands[1][2] - 0.3];
         elbows = [[0, -1, -0.6], [-0.4, -1, 0.9]];
-        draw = M => { grip(M.hand[1], aim ? vec(1, kickB * 0.15, -0.06) : vec(4.3 - near, 1.2, -2.6), [0, 1, 0]); gun(wid, e.sil[wid], isP); };
+        draw = M => { grip(M.hand[1], aim ? vec(1, kickP, -0.06) : vec(4.3 - near, 1.2, -2.6), [0, 1, 0]); gun(wid, e.sil[wid], isP, false, outdoors); if (isP) { const ma = weapAnchor(wid, e.sil[wid] ? 'muzzleSil' : 'muzzle', [muzzles[wid][e.sil[wid] ? 1 : 0], muzzles[wid][2], 0]); tpMuzzle = gp(ma[0], ma[1], ma[2]); } };
       } else {
         const down = aim ? 0 : up ? -0.35 : -0.9;
-        draw = M => { grip(M.hand[1], vec(Math.sqrt(1 - down * down), down + kickB * 0.2, 0), [0, 1, 0]); gun('pistol', isP && e.sil.pistol, isP); };
+        draw = M => { grip(M.hand[1], vec(Math.sqrt(1 - down * down), down + kickP, 0), [0, 1, 0]); gun('pistol', isP && e.sil.pistol, isP, false, outdoors); if (isP) { const ma = weapAnchor('pistol', e.sil.pistol ? 'muzzleSil' : 'muzzle', [muzzles.pistol[e.sil.pistol ? 1 : 0], muzzles.pistol[2], 0]); tpMuzzle = gp(ma[0], ma[1], ma[2]); } };
       }
-    } else if (melee) { // a blade: a stance for standing, others for moving, the draw, the cuts, and putting it away
+    } else if (melee) {
       const len = blade(e, w, wid, sw, { climb, low, air, v }, dt, o);
       up = 'Sword_Idle';
       hands = [BL.two ? [BL.h[0] - BL.d[0] * 2.4, BL.h[1] - BL.d[1] * 2.4, BL.h[2] - BL.d[2] * 2.4] : null, BL.h]; elbows = [[-0.3, -1, -0.8], [-0.3, -1, 0.8]];
-      draw = M => { grip(M.hand[1], vec(BL.d[0], BL.d[1], BL.d[2]), vec(BL.u[0], BL.u[1], BL.u[2])); bladeDraw(e, len, M.chest, q => vec(q[0], q[1], q[2])); };
+      draw = M => { grip(M.hand[1], vec(BL.d[0], BL.d[1], BL.d[2]), vec(BL.u[0], BL.u[1], BL.u[2])); bladeDraw(e, len, M.chest, q => vec(q[0], q[1], q[2]), false, outdoors); };
     }
     if (fit.umb && !phone && !stun && e.state !== 'flee') { // holding an umbrella up against the rain
       hands = [null, [2.6, 0.4, 2.3]]; elbows = [[-1, -0.5, -0.5], [0, -1, 0.5]];
@@ -811,6 +937,10 @@
     }
     if (phone) { hands = [hands ? hands[0] : null, [0.9, 5.9, 2]]; elbows = [[-1, -0.5, -0.5], [0.6, -1, 0.8]]; extra.push(M => phoneIn(M, false)); }  // calling the police
     if (stun) { hands = [[1.4, 6, -2.3], [1.4, 6, 2.3]]; elbows = [[0.4, -0.6, -1], [0.4, -0.6, 1]]; o.nod = 0.55; o.lean = 0.35; draw = null; extra.length = 0; } // reeling, head in hands
+    if (!isP && e.flinchT > 0 && !stun) { // hit, and still standing: the trunk is jolted the way the blow was going — back if it came from in front, round if from one side — and comes back (npc.js: G.damage)
+      const heavy = e.flinchK >= 1, dur = heavy ? 0.42 : 0.28, u = clamp(e.flinchT / dur, 0, 1), k = (e.flinchK || 0.6) * Math.min(1, (dur - e.flinchT) / 0.03 + 0.35) * u * u, rel = e.flinchDir - a;
+      o.lean = (o.lean || 0) + Math.cos(rel) * 0.55 * k; o.twist = (o.twist || 0) + Math.sin(rel) * 0.7 * k; o.nod = (o.nod || 0) + Math.cos(rel) * 0.3 * k;
+    }
     if (isP && e.drag) { hands = [[-3.6, -12, -1.6], [-3.6, -12, 1.6]]; elbows = null; }
     if (climb) { // on a wall: reach and step in turn
       const g = (z * 0.3) / HS;
@@ -835,10 +965,12 @@
       eyeOff = [M.head[0] - e.x, M.head[1] - z, M.head[2] - e.y];
       inkLook(e, fit);
     }
+    if (isP) { fpMuzzle = tpMuzzle = null; G.fpMuzzle = G.fpEject = G.fpBarrelDir = G.fpSight = null; } // (set again below, if there is a gun in her hands)
     const fpv = isP && cam.fpOn;
     if (fpv && wid) { // first person: what she holds is brought up in front of the eye, and the arms follow it
       const B = cam.bas, cs = v => [(B.f[0] * v[0] + B.u[0] * v[1] + B.r[0] * v[2]) * HS, (B.f[1] * v[0] + B.u[1] * v[1] + B.r[1] * v[2]) * HS, (B.f[2] * v[0] + B.u[2] * v[1] + B.r[2] * v[2]) * HS];
-      const Lg = fpHold(e, w, wid, aim, melee, kickB, dt), g = norm(cs(fpS.g)), gr0 = norm(cross(g, B.u)), gu0 = cross(gr0, g), T = add(cam.eye, cs(fpS.R));
+      const Lg = fpHold(e, w, wid, aim, melee, dt), g = norm(cs(fpS.gk)), gr1 = norm(cross(g, B.u)), gu1 = cross(gr1, g), T = add(cam.eye, cs(fpS.Rk));
+      const rlc = Math.cos(fpS.roll), rls = Math.sin(fpS.roll), gr0 = add([gr1[0] * rlc, gr1[1] * rlc, gr1[2] * rlc], gu1, rls), gu0 = add([gu1[0] * rlc, gu1[1] * rlc, gu1[2] * rlc], gr1, -rls); // (rolled in the hand by the kick of a shot)
       if (!armLen) { const m = PE.pose(fit.st, Fm, Object.assign({}, o, { hands: [null, [90, 0, 4]], elbows: null })); armLen = Math.hypot(m.hand[1][0] - m.arm[1][0], m.hand[1][1] - m.arm[1][1], m.hand[1][2] - m.arm[1][2]); }
       // where the arm would fall short (looking steeply up) the body is brought closer, rather than the weapon sinking out of view
       const need = (P, S) => { const d = [P[0] - S[0], P[1] - S[1], P[2] - S[2]], l = Math.hypot(d[0], d[1], d[2]) || 1; return [d[0], d[1], d[2]].map(v => (v * Math.max(0, l - armLen * 0.96)) / l); };
@@ -870,11 +1002,22 @@
       o.thumb = [left && fr(left.th), fr(right.th)];
       o.fingers = {clip:DRV.fing, t:DRV.ft, trigger:!melee};
       M = PE.pose(fit.st, Fm, o);
+      fpHasWeap = true;
       draw = M => {
-        // Anchor the sight to the camera target at full ADS, independent of IK tolerance.
-        grip(T, g, melee ? cs(BL.u) : B.u);
-        if (melee) bladeDraw(e, w.range * 0.34, add(cam.eye,B.f,0.85*HS), cs);
-        else { gun(wid, e.sil[wid], true); const muzzle=muzzles[wid]; fpMuzzle=gp(muzzle[e.sil[wid]?1:0],muzzle[2]); }
+        // Anchor the sight to the camera target at full ADS, independent of IK tolerance, rendered in dedicated viewmodel pass.
+        grip(T, g, melee ? cs(BL.u) : gu0);
+        if (melee) bladeDraw(e, w.range * 0.34, add(cam.eye, B.f, 0.85 * HS), cs, true, outdoors);
+        else { // project viewmodel barrel/eject/sight anchors into exact matching world-FOV screen pixels for tracers, flash & brass
+          gun(wid, e.sil[wid], true, true, outdoors);
+          const mAnc = weapAnchor(wid, e.sil[wid] ? 'muzzleSil' : 'muzzle', [muzzles[wid][e.sil[wid] ? 1 : 0], muzzles[wid][2], 0]);
+          const eAnc = weapAnchor(wid, 'eject', ports[wid]);
+          const sAnc = weapAnchor(wid, 'sight', [sights[wid][0], sights[wid][1], 0]);
+          const fv = worldFov(), vfv = viewFov();
+          G.fpMuzzle = fpMuzzle = vmToWorld(gp(mAnc[0], mAnc[1], mAnc[2]), fv, vfv);
+          G.fpEject = vmToWorld(gp(eAnc[0], eAnc[1], eAnc[2]), fv, vfv);
+          G.fpBarrelDir = [gg[0] / gS, gg[1] / gS, gg[2] / gS];
+          G.fpSight = vmToWorld(gp(sAnc[0], sAnc[1], sAnc[2]), fv, vfv);
+        }
       };
     } else if (isP) fpS.id = null;
     const ch = { fig: fit.fig, st: fit.st, pal: fit.pal, fit2: fit.fit2, look: fit.look, fine: lod === 0 && (e.x - cam.eye[0]) ** 2 + (e.y - cam.eye[2]) ** 2 < 300 * 300, skin: fit.skin, hair: fit.hair, acc: lod < 2 ? fit.acc : null, lod };
@@ -983,7 +1126,7 @@
     cast(x, z, hw + 2, 17);
     const hl = lit ? 2.3 : dead ? 0 : 0.07, tl = dead ? 0 : c.braking ? 3.4 : lit ? 1.6 : 0.14;
     const cab = cam.seat && c === G.player.car ? OWN_CAB : cabOf(M)[dead || c.mode === 'parked' ? 0 : c.mode === 'traffic' && s.seed > 0.68 ? 2 : 1]; // seen through the glass: seats, and whoever is driving
-    carDraws.push({ mesh: M.mesh, model: body, paint, cab }, { mesh: M.head, model: body, paint: [hl, hl, hl] }, { mesh: M.tail, model: body, paint: [tl, tl, tl] });
+    carDraws.push({ mesh: M.mesh, model: body, paint, cab, shadow: true }, { mesh: M.head, model: body, paint: [hl, hl, hl] }, { mesh: M.tail, model: body, paint: [tl, tl, tl] });
     if (cab === OWN_CAB) { // CrystalDome / synthwave digital cyber-cockpit seen from the driving seat
       { const k = M.ws.c; OWN_CAB[0] = k[0]; OWN_CAB[1] = k[4]; OWN_CAB[2] = k[6] - 0.12; OWN_CAB[4] = k[3]; }
       const cb = cabOf(M)[0], xd = cb[6], yb = cb[1], w = cb[2], zd = w * 0.52, up = clamp(cb[5] - yb - 3.05, 0, 1.4);
@@ -1456,23 +1599,32 @@
         D.col([0.56, 0.94, 1], 1.2, 0.25 * (1 - u));
         ringD(f.x, 0.9, f.y, r * 0.91, 0.2, 48);
       } else if (f.type === 'bullet') { // the round itself — a short bright streak — and the thread of vapour it leaves, which lingers
-        const h0 = f.h0, h1 = f.h1, k = Math.min(1, f.t / f.fly), dx = f.x1 - f.x0, dz = f.y1 - f.y0, dh = h1 - h0, l = f.len, ux = dx / l, uh = dh / l, uz = dz / l, pl = Math.hypot(dx, dz) || 1, nx = -dz / pl, nz = dx / pl;
-        const seg = (a, b, wd, col, em, al) => { wd *= HS; // a ribbon from a to b along the path, drawn flat and on edge so it shows from any side
+        if (f.own && !f.from) { // Tsubaki's own: it starts at the muzzle as that is drawn in this frame (the gun has kicked since she fired, and she may be turning), a little way out from it so as not to lie across the barrel
+          const m = cam.fpOn ? fpMuzzle : tpMuzzle; f.from = true;
+          if (m) { const d = Math.hypot(f.x1 - m[0], f.h1 - m[1], f.y1 - m[2]) || 1, s = Math.min(0.6, d * 0.5) / d; f.x0 = m[0] + (f.x1 - m[0]) * s; f.h0 = m[1] + (f.h1 - m[1]) * s; f.y0 = m[2] + (f.y1 - m[2]) * s; f.len = d * (1 - s); }
+        }
+        const h0 = f.h0, h1 = f.h1, k = Math.min(1, f.t / f.fly), l = f.len || 1, ux = (f.x1 - f.x0) / l, uh = (h1 - h0) / l, uz = (f.y1 - f.y0) / l, E = cam.eye;
+        // Ribbons along the path, turned to face the eye (one direction does for the whole line). Each is kept between about a
+        // pixel and a few pixels wide wherever it is: a fine bright line where it leaves the muzzle, and not lost far away.
+        let sx = uh * (f.y0 - E[2]) - uz * (h0 - E[1]), sy = uz * (f.x0 - E[0]) - ux * (f.y0 - E[2]), sz = ux * (h0 - E[1]) - uh * (f.x0 - E[0]);
+        const sl = Math.hypot(sx, sy, sz) || 1; sx /= sl; sy /= sl; sz /= sl;
+        const seg = (a, b, wd, most, col, em, al) => {
           const xa = f.x0 + ux * a, ya = h0 + uh * a, za = f.y0 + uz * a, xb = f.x0 + ux * b, yb = h0 + uh * b, zb = f.y0 + uz * b;
+          const da = Math.hypot(xa - E[0], ya - E[1], za - E[2]), db = Math.hypot(xb - E[0], yb - E[1], zb - E[2]), wa = clamp(wd * HS, da * 0.0015, da * most), wb = clamp(wd * HS, db * 0.0015, db * most);
           A.col(col, em, al);
-          A.quad(xa - nx * wd, ya, za - nz * wd, xb - nx * wd, yb, zb - nz * wd, xb + nx * wd, yb, zb + nz * wd, xa + nx * wd, ya, za + nz * wd, 0, 1, 0);
-          A.quad(xa, ya - wd, za, xb, yb - wd, zb, xb, yb + wd, zb, xa, ya + wd, za, nx, 0, nz);
+          A.quad(xa - sx * wa, ya - sy * wa, za - sz * wa, xb - sx * wb, yb - sy * wb, zb - sz * wb, xb + sx * wb, yb + sy * wb, zb + sz * wb, xa + sx * wa, ya + sy * wa, za + sz * wa, 0, 1, 0);
         };
-        const head = l * k, age = Math.max(0, f.t - f.fly);
-        seg(0, head, 0.16, [0.8, 0.82, 0.86], 0.3, 0.16 * (1 - age / 0.4) * (f.quiet ? 0.6 : 1));
-        if (k < 1) { seg(Math.max(0, head - 30), head, 0.24, [1, 0.74, 0.36], 5, 0.75); seg(Math.max(0, head - 7), head, 0.36, [1, 0.95, 0.8], 8, 1); }
+        // the streak is there while the round flies, and for a few frames after it lands: at a few paces it has landed before it could be drawn at all
+        const head = l * k, age = Math.max(0, f.t - f.fly), hot = k < 1 ? 1 : Math.max(0, 1 - age / 0.07);
+        seg(0, head, 0.16, 0.007, [0.8, 0.82, 0.86], 0.3, 0.2 * (1 - age / 0.4) * (f.quiet ? 0.6 : 1));
+        if (hot > 0) { seg(Math.max(0, head - 30), head, 0.24, 0.007, [1, 0.74, 0.36], 5, 0.75 * hot); seg(Math.max(0, head - 7), head, 0.36, 0.0045, [1, 0.95, 0.8], 8, hot); }
       } else if (f.type === 'blood') A.col([0.62, 0.04, 0.08], 0.15, 0.6 * (1 - u)).blob(f.x, (f.h || 0) + 20, f.y, 2 + u * 7, 2 + u * 7, 5, 2);
       else if (f.type === 'flash') {
         // Taper a short jet of hot gas along the barrel using the existing
         // additive sprite batch. Anchor the near view to the animated muzzle.
-        const fp = f.own && cam.fpOn && fpMuzzle, a = f.ang || 0;
-        const x = fp ? fp[0] : f.x, y = fp ? fp[1] : (f.h ?? 24), z = fp ? fp[2] : f.y;
-        const dir = fp ? cam.bas.f : [Math.cos(a), 0, Math.sin(a)];
+        const fp = f.own && cam.fpOn && fpMuzzle, m = fp || (f.own && !cam.fpOn && tpMuzzle), a = f.ang || 0;
+        const x = m ? m[0] : f.x, y = m ? m[1] : (f.h ?? 24), z = m ? m[2] : f.y;
+        const dir = fp ? G.fpBarrelDir || cam.bas.f : [Math.cos(a), 0, Math.sin(a)]; // along the barrel
         const k = (fp ? 0.46 : HS) * (f.quiet ? 0.42 : f.big ? 1.45 : 1);
         const fade = (1-u)*(1-u), reach = k*(0.76+0.45*u);
         for (let i=0; i<5; i++) {
@@ -1485,7 +1637,7 @@
           glint(x+dir[0]*d-dir[2]*h, y+dir[1]*d+h, z+dir[2]*d+dir[0]*h,
             0.54*k, [1,0.26,0.035], fade*0.36);
         }
-      } else if (f.type === 'spark') glint(f.x, f.h, f.y, (1.2 + u * 1.8) * HS, [1, 0.8, 0.4], 1 - u);
+      } else if (f.type === 'spark') glint(f.x, f.h, f.y, (1.2 + u * 1.8) * HS * (f.big || 1), [1, 0.8, 0.4], (1 - u) * (f.big ? 1.5 : 1));
       else if (f.type === 'puff') { const r = f.r * HS * (1 + u * 3.2); mist(f.x + f.vx * f.t * (1 - 0.5 * u), f.h + f.t * 7, f.y + f.vy * f.t * (1 - 0.5 * u), r, f.col, 0.3 * (1 - u) * Math.min(1, u * 9)); }
       else if (f.type === 'bit') { // a chip or a drop: thrown, falling, then lying where it lands until it is gone
         const t = f.t, fall = f.h - f.floor, tl = (f.vh + Math.sqrt(f.vh * f.vh + 4 * 330 * Math.max(0, fall))) / 660, tt = Math.min(t, tl), h = Math.max(f.floor + 0.2, f.h + f.vh * tt - 330 * tt * tt), x = f.x + f.vx * tt, z = f.y + f.vy * tt;
@@ -1602,9 +1754,9 @@
     const near = (x, y, r) => { const dx = x - ex, dz = y - ez; return dx * dx + dz * dz < r * r && dx * fx + dz * fz > -260; };
     const lodOf = (x, y) => { const d = (x - ex) ** 2 + (y - ez) ** 2; return d < 420 * 420 ? 0 : d < 800 * 800 ? 1 : 2; };
 
-    O.reset(); D.reset(); A.reset(); Lb.reset();
+    O.reset(); D.reset(); A.reset(); Lb.reset(); vmO.reset(); vmA.reset();
     fdt = dt || 0; dashLight = null; phoneLights.length = 0; torches.length = 0;
-    chars.length = 0; carDraws.length = 0; fpChar = null;
+    chars.length = 0; carDraws.length = 0; weapDraws.length = 0; vmDraws.length = 0; fpChar = null; fpHasWeap = false;
     for (const b of G.bodies) if (near(b.x, b.y, 1200)) corpse(b, lookOf(b), lodOf(b.x, b.y), b.kind);
     for (const c of G.cars) if (near(c.x, c.y, 2200)) car(c);
     for (const n of G.npcs) {
@@ -1618,7 +1770,7 @@
 
     const lights = [], flash = Math.floor(G.time * 6) % 2;
     for (const l of HOLO.lights) lights.push(l);
-    if (cam.fpOn && !p.dead && !p.car) lights.push([cam.eye[0] + cam.bas.f[0] * 3 * HS + cam.bas.u[0] * 2.5 * HS, cam.eye[1] + cam.bas.f[1] * 3 * HS + cam.bas.u[1] * 2.5 * HS, cam.eye[2] + cam.bas.f[2] * 3 * HS + cam.bas.u[2] * 2.5 * HS, 24 * HS, 0.62, 0.6, 0.6]); // through her eyes: a little light that reaches no further than her own hands, so they and what they hold can be made out
+    if (cam.fpOn && !p.dead && !p.car) lights.push([cam.eye[0] + cam.bas.f[0] * 4 * HS + cam.bas.u[0] * 4 * HS - cam.bas.r[0] * 3 * HS, cam.eye[1] + cam.bas.f[1] * 4 * HS + cam.bas.u[1] * 4 * HS - cam.bas.r[1] * 3 * HS, cam.eye[2] + cam.bas.f[2] * 4 * HS + cam.bas.u[2] * 4 * HS - cam.bas.r[2] * 3 * HS, 26 * HS, 0.16, 0.21, 0.28]); // gentle upper-left cool rim fill for sleeves/hands (WEAP_FS sculpts metallic weapons via PBR + neon IBL)
     G.magicLights(lights);
     if (!p.dead) lights.push([p.x, pz + 30 * HS, p.y, 62, 0.1, 0.115, 0.17]); // a little fill light so you can always see yourself (kept small: she should not be a lantern)
     for (const t of torches.sort((a, b) => a[0] - b[0]).slice(0, 3)) lights.push(t[1]); // the pools of the nearest torches
@@ -1632,10 +1784,12 @@
       lights.push([c.x + Math.cos(c.ang) * k, 9, c.y + Math.sin(c.ang) * k, 160, 1.1, 1, 0.72]);
     }
 
-    const fov = (cam.fpOn ? 1.14 : 0.96) - cam.zoom * (cam.fpOn ? 0.3 : 0.24), fog = 1 / 820, ground = G.chunksNear(ex, ez, 2100), vis = c => { const dx = c.x - ex, dz = c.z - ez; return dx * fx + dz * fz > -560; };
+    const fov = cam.fovy = worldFov(), vfov = viewFov(), vmOn = !!(cam.fpOn && !p.dead && !p.car && !cam.seat && fpHasWeap);
+    const fog = 1 / 820, ground = G.chunksNear(ex, ez, 2100), vis = c => { const dx = c.x - ex, dz = c.z - ez; return dx * fx + dz * fz > -560; };
     dust();
     skyTraffic();
-    G.meshSet(mO, O); G.meshSet(mD, D); G.meshSet(mA, A); G.meshSet(mL, Lb);
+    G.meshSet(mO, O); G.meshSet(mD, D); G.meshSet(mA, A); G.meshSet(mL, Lb); G.meshSet(mVmO, vmO); G.meshSet(mVmA, vmA);
+    const drawWeapList = list => { for (const d of list) G.drawWeapon(d.mesh, d.model, d.albedo, d.norm, d.orm, d.paint, d.outdoors); };
     const solids = mirror => {
       G.glGrime(1);
       for (const c of ground) if (c.props && vis(c)) G.draw(c.props);
@@ -1649,17 +1803,44 @@
       G.draw(mO);
       G.glAir(THIN); G.draw(G.skyline, G.skyline.tex); G.draw(mAvO); G.glAir(0); // the towers beyond the map and the traffic: after the city, which hides most of them
       for (const d of carDraws) { if (d.cab) G.glCab(d.cab); G.drawAt(d.mesh, d.model, d.paint, d.tex); if (d.cab) G.glCab(null); }
+      drawWeapList(weapDraws);
+      if (mirror) drawWeapList(vmDraws);
       if (fpChar) { const h = fpChar.ch; h.st = mirror ? fpChar.full : fpSt; h.hair = mirror ? fpChar.hair : null; h.acc = mirror ? fpChar.acc : null; h.lod = mirror ? 0 : 2; } // seen through her own eyes she has no head; her reflection does
-      PE.draw(chars, mirror);
+      PE.draw(!mirror && vmOn && fpChar ? chars.filter(c => c !== fpChar.ch) : chars, mirror);
     };
+    if (G.glRoll) G.glRoll(cam.roll || 0); // (the view tipped to one side by a cut: see G.swingRoll)
     G.glPass('mirror', cam.eye, cam.at, fov, lights, fog, G.time); // the city upside down, for the puddles
     solids(true);
+    if (G.glShadowBegin) { // real-time texel-snapped directional shadow depth pass (runs after mirror so warm-up frames skip it)
+      const sx = ex + fx * 110, sz = ez + fz * 110;
+      G.glShadowBegin(sx, sz);
+      const shGround = G.chunksNear(sx, sz, 480);
+      for (const c of shGround) if (c.props) G.glShadowDraw(c.props);
+      for (const c of shGround) if (c.inst) for (const it of c.inst) if ((it.x - sx) ** 2 + (it.z - sz) ** 2 < 360 * 360) for (const pt of it.parts) G.glShadowDraw(pt.far, it.m);
+      G.glShadowDraw(G.facade);
+      for (const r of G.roofs) if (!r.open) { G.glShadowDraw(r.tiles); G.glShadowDraw(r.trim); }
+      for (const d of carDraws) if (d.shadow) G.glShadowDraw(d.mesh, d.model);
+      if (fpChar) fpChar.ch.st = fpChar.full;
+      PE.shadow(chars);
+      G.glShadowEnd();
+    }
     G.glPass('main', cam.eye, cam.at, fov, lights, fog, G.time);
     G.glWet(1);
     for (const c of ground) if (vis(c)) G.draw(c.ground, c.tex);
     G.draw(G.sea);
     G.glWet(0);
-    solids();
+    solids(false);
+    if (vmOn && G.glViewmodel) { // dedicated PBR first-person viewmodel pass: near=0.22, undistorted FOV, [0..0.008] depth range (zero wall-clip, zero world SSAO smear)
+      G.glViewmodel(true, vfov);
+      if (fpChar) {
+        const h = fpChar.ch; h.st = fpSt; h.hair = null; h.acc = null; h.lod = 2;
+        PE.draw([h], false);
+      }
+      drawWeapList(vmDraws);
+      G.draw(mVmO);
+      if (mVmA.n) { G.glBlend(true); G.draw(mVmA); G.glBlend(false); }
+      G.glViewmodel(false);
+    }
     G.glBlend(true);
     G.glDecal(true); G.draw(mD); G.glDecal(false);
     for (const c of ground) if (c.glow && vis(c)) G.draw(c.glow);

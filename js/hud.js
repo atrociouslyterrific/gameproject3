@@ -2,6 +2,7 @@
 (function () {
   const G = window.G, TS = G.TS, TAU = Math.PI * 2, ctx = G.ctx, VW = G.VW, VH = G.VH;
   const CX = VW/2, CY = VH/2, RIGHT = VW-16, MAP = RIGHT-222;
+  const bloom = { gap: 7, at: 0 }; // how far apart the arms of the crosshair stand just now, and when that was last worked out
   const F = '"Rajdhani","Bahnschrift","DIN Condensed","Segoe UI","Noto Sans CJK JP",sans-serif';
   const MONO = 'ui-monospace,Consolas,monospace';
   const GOLD = '#fcee0a', CYAN = '#00f0ff', RED = '#ff2a4b', PAPER = '#e3fbff', DIM = '#8cacbb', BLUE = '#488aff';
@@ -99,8 +100,8 @@
     let best = null;
     for (const g of G.npcs) {
       if (g.dead || Math.hypot(g.x - p.x, g.y - p.y) > (focus || g.tagged ? 1300 : 780)) continue; // (anyone tagged in focus stays marked afterwards, walls or no walls)
-      const civ = g.kind === 'civ';
-      if (civ && !focus && !(g.panicT > 0 || g.barkT > 0)) continue;
+      const civ = g.kind === 'civ', wit = (G.heat > 0 && G.witnesses.includes(g)) || !!(g.saw && g.site && g.site.alerted && !g.site.done); // someone whose word it is that she did it: the police's witness, or a site's
+      if (civ && !focus && !wit && !(g.panicT > 0 || g.barkT > 0)) continue;
       if (!civ && !focus && !g.tagged && g.state === 'patrol' && !(Math.hypot(g.x - p.x, g.y - p.y) < 430 && G.los3(p.x, p.y, (p.z || 0) + 26, g.x, g.y, 26))) continue;
       const q = G.project(g.x, g.y, (g.z || 0) + 37 * G.HS);
       if (!focus && (q.w < 8 || q.x < -30 || q.x > VW + 30 || q.y < -30 || q.y > VH + 30)) continue;
@@ -119,12 +120,14 @@
       }
       if (q.w < 8) continue;
       if (civ) {
-        if (g.panicT > 0 && Math.floor(G.time * 5) % 2) text('☎', q.x, q.y - 9 * s, 15 * s, '#ff7a7a', 'center');
+        if (g.panicT > 0 && Math.floor(G.time * 5) % 2) text('☎', q.x, q.y - 9 * s, 15 * s, Array.isArray(g.call) ? '#ff7a7a' : DIM, 'center'); // red: they saw her and are saying so. Grey: all they can give is an address
         else if (g.barkT > 0) text(g.bark, q.x, q.y - 9 * s, 14 * s, GOLD, 'center', Math.min(1, g.barkT * 2));
+        else if (wit) text('目', q.x, q.y - 9 * s, 13 * s, RED, 'center'); // 目, an eye: a witness
         continue;
       }
       const tgt = g.kind === 'target' || g.mark, col = tgt ? GOLD : g.kind === 'cop' && g.state === 'patrol' ? BLUE : STATE_COL[g.state] || '#d8d2bd', y = q.y - 5 * s;
       ctx.globalAlpha = 0.85; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(q.x, y, 2.6 * s, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
+      if (wit) text('目', q.x + 9 * s, y + 4 * s, 11 * s, RED, 'left');
       if (g.tagged) { // a thin diamond round the pip, and a tick on the side they are facing
         const k = 6.5 * s, f = G.project(g.x + Math.cos(g.ang) * 16, g.y + Math.sin(g.ang) * 16, (g.z || 0) + 37 * G.HS), fx = f.x - q.x, fy = f.y - q.y, fl = Math.hypot(fx, fy) || 1;
         ctx.globalAlpha = 0.7; ctx.strokeStyle = col; ctx.lineWidth = 1.2;
@@ -173,6 +176,7 @@
     if (G.messages.length) bounds.push([220,0,804,96+21*G.messages.length]);
     else if (G.districtT>0) bounds.push([300,0,724,78]);
     if (G.banner) bounds.push([233,131,791,261]);
+    if (G.tutorialView && G.tutorialView()) bounds.push([0,161,323,322]);
     if (prompt) bounds.push([286,532,738,VH]);
     if (scanBounds) bounds.push(scanBounds);
     for(const [x0,y0,x1,y1] of bounds) {
@@ -323,7 +327,7 @@
   }
   function heat() {
     const x=MAP-109;
-    panel(x,16,101,G.heat?67:46,G.heat?RED:'#497081');
+    panel(x,16,101,G.heat?82:46,G.heat?RED:'#497081');
     tag('熱 // HEAT',x+51,30,G.heat?RED:DIM,'center');
     ctx.save();
     for(let i=0;i<5;i++) {
@@ -336,7 +340,22 @@
       ctx.closePath();ctx.fill();
     }
     ctx.restore();
-    if(G.heat){tag('EVADE',x+9,67,CYAN,'left',33,9);bar(x+46,65,44,4,G.evadeFrac(),CYAN);}
+    if(G.heat){tag('EVADE',x+9,67,CYAN,'left',33,9);bar(x+46,65,44,4,G.evadeFrac(),CYAN);
+      const w=G.witnessCount(); tag('目 WITNESSES',x+9,82,GOLD,'left',64,9); tag(w.n+(w.away?'+':''),x+92,82,GOLD,'right',20,10);} // how many who saw her are alive and in reach (+: and somebody who is not)
+  }
+  // The lesson now showing (js/tutorial.js), down the left under the vitals: what it is, what to do, and the keys for it.
+  // It turns from gold to cyan with a tick as it is done; one that is only to be read has a line that fills as it goes.
+  function tutorial() {
+    const v = G.tutorialView && G.tutorialView();
+    if (!v) return;
+    const col = v.done ? CYAN : GOLD, x = 16, y = 172, w = 296, h = 142;
+    panel(x,y,w,h,col);
+    tag(v.last ? '手引き // DONE' : '手引き // LESSON '+v.n+'/'+v.of,x+14,y+14,col,'left',150,10);
+    tag('[I] SKIP  [O] END',x+w-12,y+14,DIM,'right',118,9);
+    text((v.done ? '✓  ' : v.kanji+'  ')+v.title.toUpperCase(),x+14,y+35,15,col,'left',1,w-28);
+    wrap(v.text,x+14,y+55,w-28,11,5);
+    if (v.keys) tag(v.keys,x+14,y+h-11,CYAN,'left',w-28,10);
+    if (v.frac !== null) bar(x+w-96,y+h-13,82,3,v.frac,CYAN);
   }
   function tracker() {
     const M=G.main, st=M.steps[M.i], job=G.active, x=MAP+12;
@@ -461,7 +480,7 @@
       ctx.globalAlpha = 1;
     }
 
-    vitals(p); radar(); heat(); tracker(); equipment(p); G.drawMagicHud();
+    vitals(p); radar(); heat(); tracker(); equipment(p); G.drawMagicHud(); tutorial();
     const obj=G.objective(), prompt=p.dead?'':G.prompt(), pr=G.cam.seat && prompt==='E  get out' ? '' : prompt; // The driving cluster already shows [E] EXIT.
     if(obj)edgeArrow(obj.x,obj.y,G.active?obj.col:GOLD,obj.label,pr);
     if(G.districtT>0)text(G.district.toUpperCase(),CX,52,18,PAPER,'center',Math.min(1,G.districtT),310);
@@ -479,12 +498,38 @@
       text(pr.toUpperCase(),CX,574,13,PAPER,'center',1,width-25);
     }
     if(!p.car && p.armed) {
-      const gap=G.WEAPONS[p.cur].melee?5:(G.aiming?3:7)+(p.moving?3:0);
-      ctx.strokeStyle=PAPER;ctx.lineWidth=1.5;ctx.beginPath();
-      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-        ctx.moveTo(CX+dx*gap,CY+dy*gap); ctx.lineTo(CX+dx*(gap+6),CY+dy*(gap+6));
+      // Down the sights of a gun, through her own eyes, the gun's own optic is the crosshair: this one fades out as the gun
+      // comes up (from 0.65 of the way, gone by 0.9), so that there are never two to choose between.
+      const melee=G.WEAPONS[p.cur].melee, c=G.cam, z=!melee&&c&&c.fpOn?Math.min(1,Math.max(0,((c.zoom||0)-0.65)/0.25)):0, show=1-z*z*(3-2*z);
+      // Its arms stand as far apart as her shots are going (G.spreadNow, an angle, turned into pixels at this field of view:
+      // three shots in four land inside them): wider on the move, kicked open by each quick shot, closer crouched or aiming.
+      // It opens at once and closes smoothly.
+      const ppr=CY/Math.tan(((c&&c.fovy)||1.1)/2), want=melee?5:Math.max(3,Math.min(64,G.spreadNow()*0.5*ppr)), now=performance.now(), el=Math.min(0.1,Math.max(0,(now-(bloom.at||now))/1000));
+      bloom.at=now; bloom.gap+=(want-bloom.gap)*Math.min(1,el*(want>bloom.gap?45:12));
+      const gap=bloom.gap;
+      if(show>0.01) {
+        ctx.save();ctx.globalAlpha*=show;
+        ctx.strokeStyle=PAPER;ctx.lineWidth=1.5;ctx.beginPath();
+        for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          ctx.moveTo(CX+dx*gap,CY+dy*gap); ctx.lineTo(CX+dx*(gap+6),CY+dy*(gap+6));
+        }
+        ctx.stroke();ctx.fillStyle=CYAN;ctx.fillRect(CX-1,CY-1,2,2);
+        ctx.restore();
       }
-      ctx.stroke();ctx.fillStyle=CYAN;ctx.fillRect(CX-1,CY-1,2,2);
+    }
+    { // One of hers has just hit someone (player.js sets G.hitmark as it lands): four ticks round the middle of the screen,
+      // thin and white for a body hit, a bright crimson pair apiece for the head or a kill. They spring outward and are gone.
+      const m=G.hitmark, age=m?G.time-m.at:9, big=!!m&&m.kind!=='body', life=big?0.34:0.2;
+      if(m&&age>=0&&age<life&&!p.car) {
+        const u=age/life, k=Math.SQRT1_2, r0=(big?8:7)+4*Math.sqrt(u), len=big?7:6;
+        ctx.save(); ctx.globalAlpha*=Math.min(1,(1-u)*1.7); ctx.lineCap='butt';
+        ctx.strokeStyle=big?'#ff2a4b':'#ffffff'; ctx.lineWidth=big?2:1.5; ctx.beginPath();
+        for(const [dx,dy] of [[1,1],[-1,1],[1,-1],[-1,-1]]) for(const o of big?[-2.2,2.2]:[0]) {
+          const ox=-dy*k*o, oy=dx*k*o;
+          ctx.moveTo(CX+dx*k*r0+ox,CY+dy*k*r0+oy); ctx.lineTo(CX+dx*k*(r0+len)+ox,CY+dy*k*(r0+len)+oy);
+        }
+        ctx.stroke(); ctx.restore();
+      }
     }
     if(G.mouseFree) { // the mouse is not captured (main.js says whether a click can capture it): a small pill at the foot of the screen, gone the moment it is
       const s=(G.mouseFree==='lock'?'CLICK TO LOCK CURSOR':'DRAG TO LOOK')+'   ·   [ ] SENSITIVITY';
