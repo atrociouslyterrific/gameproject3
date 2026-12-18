@@ -29,7 +29,7 @@ return function(G)
 		return e
 	end
 	local function lamp(parent, col, range)
-		local l = Instance.new("PointLight"); l.Color = col; l.Range = range; l.Brightness = 0; l.Shadows = false; l.Parent = parent
+		local l = Instance.new("PointLight"); l.Color = col; l.Range = range; l.Brightness = 0; l.Shadows = false; l.Enabled = true; l.Parent = parent
 		return l
 	end
 	local WHITE = Color3.new(1, 1, 1)
@@ -80,7 +80,7 @@ return function(G)
 		local live = dt > 0 and not p.dead
 		aura.CFrame = CFrame.new(p.x * S, ((p.z or 0) + 13) * S, p.y * S)
 		feather.Enabled = live and Mg.feather > 0; mend.Enabled = live and Mg.mend > 0; veil.Enabled = live and Mg.veil > 0
-		local glow = feather.Enabled and feather.Color.Keypoints[1].Value or mend.Enabled and mend.Color.Keypoints[1].Value or nil
+		local glow = feather.Enabled and tint("tsuru", Color3.new(0.8, 0.9, 1)) or mend.Enabled and tint("koi", Color3.new(0.4, 1, 0.6)) or nil
 		if glow then auraLight.Color = glow; auraLight.Brightness = 1.6 else auraLight.Brightness = 0 end
 		local burning = live and Mg.fire > 0
 		if burning then jet.CFrame = Draw.at(p.x, (p.z or 0) + 17, p.y, p.ang) * CFrame.new(0, 0, -1.5) end
