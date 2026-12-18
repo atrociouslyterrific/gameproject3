@@ -118,6 +118,7 @@ do -- (for the effects, the sky, the HUD, the menus and the sound: sequences, ho
 	EVENTS.MouseEnter = true; EVENTS.MouseLeave = true
 	function METHODS.Play(o) assert(o._class == "Sound"); Mock.count.played = (Mock.count.played or 0) + 1 end
 	function METHODS.Stop(o) assert(o._class == "Sound") end
+	function METHODS.Emit(o, n) assert(o._class == "ParticleEmitter" and type(n) == "number"); Mock.count.emitted = (Mock.count.emitted or 0) + n end
 	local strict, SEQ = Inst.__newindex, { UIGradient = true, ParticleEmitter = true, Trail = true, Beam = true }
 	Inst.__newindex = function(o, k, v) -- gradients and emitters take a sequence where a part takes a number or a colour
 		if SEQ[o._class] and (k == "Transparency" or k == "Color" or k == "Size") then
