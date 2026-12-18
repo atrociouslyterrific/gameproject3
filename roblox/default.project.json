@@ -1,0 +1,40 @@
+{
+  "name": "Tsubaki",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Tsubaki": {
+        "$className": "Folder",
+        "Sim": { "$path": "src/shared/Sim" }
+      }
+    },
+    "ServerScriptService": {
+      "TsubakiServer": { "$path": "src/server" }
+    },
+    "StarterPlayer": {
+      "$properties": { "EnableMouseLockOption": false },
+      "StarterPlayerScripts": {
+        "TsubakiClient": { "$path": "src/client" }
+      }
+    },
+    "Players": {
+      "$properties": { "CharacterAutoLoads": false }
+    },
+    "Lighting": {
+      "$properties": {
+        "Technology": "Future",
+        "ClockTime": 0,
+        "Brightness": 0.4,
+        "GlobalShadows": true,
+        "Ambient": [0.16, 0.18, 0.26],
+        "OutdoorAmbient": [0.13, 0.15, 0.24],
+        "EnvironmentDiffuseScale": 0.25,
+        "EnvironmentSpecularScale": 0.6,
+        "ExposureCompensation": 0.35
+      }
+    },
+    "SoundService": {
+      "$properties": { "RespectFilteringEnabled": true }
+    }
+  }
+}
