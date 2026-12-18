@@ -55,8 +55,9 @@ Keyboard and mouse only. As the web game, except that pause is **P** (Esc belong
 - `src/shared/Sim/` — the game. No Roblox API is used here; every module adds to one table `G`. It keeps the web game's
   units (a tile is 32, x east, y south, height up).
 - `src/client/` — draws `G` and feeds it input. Four units to the stud. Nothing in the world collides: parts are anchored
-  scenery and the simulation does all the physics. There is no Roblox character (`CharacterAutoLoads` is off); people are
-  block figures posed in code, and the camera is scripted.
+  scenery and the simulation does all the physics. Tsubaki is the player's own Roblox avatar, anchored and stood where the simulation has
+  her (`Avatar`), with her hands drawn in code in first person; everyone else is a block figure posed in code. The
+  camera is scripted.
   - `CityView` builds the 2,555 building shells, the megabuildings out in the bay and the bridges between towers once,
     streams street-level detail in 16-tile chunks around the player, and builds the fine work (balconies, rails, litter)
     only in the chunks right round them. `Buildings` says how each building is stacked and roofed, `Relief` what stands
