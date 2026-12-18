@@ -90,6 +90,7 @@ end
 G.playerDied = function()
 	if state == "dead" then return end
 	state = "dead"; page(nil)
+	if G.sfx.lose then G.sfx.lose() end
 	Menus.dead(function() G.respawn(); crouch = false; G.camSnap(); resume() end)
 end
 G.endGame = function()
@@ -110,6 +111,8 @@ local function keyDown(code)
 		if reading() then page(nil) elseif state == "play" then pause() elseif state == "pause" then resume() end
 		return
 	end
+	if code == K.N and G.audio and G.audio.toggleMute then G.audio.toggleMute(); return end -- sound on and off, anywhere
+	if state == "pause" and code == K.L then G.save(); showTitle(); return end -- save and quit to the title
 	if state == "dead" and (code == K.Return or code == K.KeypadEnter) then G.respawn(); crouch = false; G.camSnap(); resume(); return end
 	if (state == "shop" or state == "ink") and code == K.E then resume(); return end
 	if state ~= "play" then return end

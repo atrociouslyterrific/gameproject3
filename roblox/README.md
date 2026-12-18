@@ -48,6 +48,7 @@ Keyboard and mouse only. As the web game, except that pause is **P** (Esc belong
 | U | first person |
 | M, J, Tab, Backspace | map, journal, next contract, give up a job |
 | K, O, I, P | save, tutorial on/off, skip a lesson, pause |
+| N, L | sound on/off · save and quit (while paused) |
 
 ## How it is put together
 
@@ -73,7 +74,7 @@ Keyboard and mouse only. As the web game, except that pause is **P** (Esc belong
   of glass between piers, hologram pictures are rebuilt from GUI shapes, far towers are dark hulls with lit bands.
 - **Menus are from the first pass.** The title screen, slots, pause, shop, parlour, journal and the full-screen map keep
   their earlier, simpler layout; the map shows districts, roads and markers rather than buildings. The in-play HUD and
-  radar follow the original. N (mute) and L (save and quit) are not bound.
+  radar follow the original.
 - **Some screen effects are missing:** searchlight shafts, chromatic aberration, film grain, the focus hex mask, the
   glow that neon throws on walls, and cut-corner panels in the HUD.
 - **Hip roofs assume a corner-wedge orientation that could not be checked.** If the ends of tiled roofs look turned in
