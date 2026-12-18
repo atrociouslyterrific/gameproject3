@@ -12,8 +12,12 @@ A port of the web game in this repository (`../index.html`, `../js/`) to Roblox,
   `sh tests/client.sh` runs all of it against a mock of the engine through a whole session (title, walking, shooting,
   spells, driving, dying, saving, loading) without an error, but that cannot show what it looks like, how it performs,
   or catch a misuse of the real engine. Expect to fix things on first run.
-- **Sounds are placeholders** — a few sounds built into the Roblox client, pitched about (`src/client/Audio.luau`). The web
-  game synthesised its audio; replace the table in that file with your own asset ids. There is no music.
+- **Sounds are shaped placeholders.** `src/client/Audio.luau` rebuilds every effect and loop of the web game from sounds
+  built into the Roblox client, layered and pitched as the original's synthesis was. Some of those built-in sound names
+  were written from memory and may be silent. Put your own asset ids in the `SAMPLES` table there. There is no music.
+- **The last pass on people, weapons and cars was stopped part-way.** The new figure rig, modelled weapons and
+  first-person view (`Rig`, `Weapons`, `Viewmodel`, `Figures`, `CarView`) compile and run through the mock session, but
+  that work was cut short and has had less checking than the rest.
 
 ## Running it
 
@@ -52,20 +56,28 @@ Keyboard and mouse only. As the web game, except that pause is **P** (Esc belong
 - `src/client/` — draws `G` and feeds it input. Four units to the stud. Nothing in the world collides: parts are anchored
   scenery and the simulation does all the physics. There is no Roblox character (`CharacterAutoLoads` is off); people are
   block figures posed in code, and the camera is scripted.
-  - `CityView` builds the 2,555 building shells once and streams street-level detail in 16-tile chunks around the player;
-    `Buildings` says what each building looks like.
-  - `Figures`, `CarView`, `Fx` — people, cars, effects. `Camera`, `Hud`, `Menus`, `Audio`.
+  - `CityView` builds the 2,555 building shells, the megabuildings out in the bay and the bridges between towers once,
+    streams street-level detail in 16-tile chunks around the player, and builds the fine work (balconies, rails, litter)
+    only in the chunks right round them. `Buildings` says how each building is stacked and roofed, `Relief` what stands
+    out of its walls and round its foot, `Furniture` what stands on the tiles and along the streets, `Skyline` the far
+    towers. `Sim/Street.luau` lists the poles, signals and kerb furniture, with the web game's own hash, so they stand
+    where they do there.
+  - `Figures` (with `Rig`, `Weapons`, `Viewmodel`), `CarView` — people and cars. `Fx`, `Sky`, `Holograms`, `Traffic` —
+    effects, weather and lighting, hologram adverts, air traffic. `Camera`, `Hud` (with `Ui`, `MapView`), `Menus`, `Audio`.
 - `src/server/` — stores three save slots per player in a DataStore. Nothing else.
 
-## What is simpler than the web game
+## What still differs from the web game
 
-- Buildings follow the web game's massing — the same stacked tiers with cut corners and plant floors, crowns, corner
-  fins, parapets, rooftop plant, shopfronts, canopies and neon signs — but as plain coloured parts: windows are bands of
-  glass between piers rather than drawn panes, there are no wall textures, balconies and fire escapes are much reduced,
-  and the megabuildings beyond the edge of the map are not there. Tiled roofs are simple gables. About 19,000 parts
-  stand for the skyline and some 15,000 more for the streets near you; if that is too heavy, lower `RADIUS` in
-  `src/client/CityView.luau`.
-- People are block figures without the modelled weapons or animation of the original; first person has no viewmodel.
-- No gun recoil spring, spent casings or decals facing the wall they hit.
-- The full-screen map shows districts, roads and markers, not individual buildings.
+- **No textures or scanned models.** The original's walls, roofs, props, people and weapons use textures and models in
+  `../assets/`, which Roblox can only use once uploaded as assets. Everything here is coloured parts: windows are bands
+  of glass between piers, hologram pictures are rebuilt from GUI shapes, far towers are dark hulls with lit bands.
+- **Menus are from the first pass.** The title screen, slots, pause, shop, parlour, journal and the full-screen map keep
+  their earlier, simpler layout; the map shows districts, roads and markers rather than buildings. The in-play HUD and
+  radar follow the original. N (mute) and L (save and quit) are not bound.
+- **Some screen effects are missing:** searchlight shafts, chromatic aberration, film grain, the focus hex mask, the
+  glow that neon throws on walls, and cut-corner panels in the HUD.
+- **Hip roofs assume a corner-wedge orientation that could not be checked.** If the ends of tiled roofs look turned in
+  Studio, change `CORNER_TURN` in `src/client/Draw.luau`.
+- **Part count.** About 32,000 parts stand for the skyline and some 31,000 to 34,000 for the streets near you. If that
+  is too heavy, lower `RADIUS` or `FINE` in `src/client/CityView.luau`.
 - No touch or gamepad controls.

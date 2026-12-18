@@ -25,6 +25,7 @@ env.CFrame = {
 	new = function(x, y, z) if getmetatable(x) == V3 then return cf(x) end; num(x or 0, y or 0, z or 0); return cf(v3(x, y, z)) end,
 	Angles = function(a, b, c) num(a, b, c); return cf(v3()) end,
 	lookAt = function(a, b) assert(getmetatable(a) == V3 and getmetatable(b) == V3); return cf(a) end,
+	fromMatrix = function(p, vx, vy, vz) assert(getmetatable(p) == V3 and getmetatable(vx) == V3 and getmetatable(vy) == V3 and (vz == nil or getmetatable(vz) == V3)); num(p.X, p.Y, p.Z, vx.X, vx.Y, vx.Z, vy.X, vy.Y, vy.Z); return cf(p) end,
 }
 env.Color3 = { new = function(r, g, b) return c3(r or 0, g or 0, b or 0) end, fromRGB = function(r, g, b) return c3(r / 255, g / 255, b / 255) end }
 env.UDim2 = { new = function(a, b, c, d) num(a, b, c, d); return { a, b, c, d } end, fromScale = function(a, b) num(a, b); return { a, 0, b, 0 } end, fromOffset = function(a, b) num(a, b); return { 0, a, 0, b } end }
@@ -107,5 +108,25 @@ local cam = new("Camera", "CurrentCamera"); cam.Parent = env.workspace
 local players = METHODS.WaitForChild(game, "Players")
 local me = new("Player", "LocalPlayer"); me.Parent = players
 env.task = { wait = function() end, spawn = function(fn, ...) fn(...) end }
+do -- (for the effects, the sky, the HUD, the menus and the sound: sequences, hover events, Sound:Play)
+	local function seq(...) return { _seq = true, ... } end
+	env.NumberSequence = { new = function(a, b) if type(a) == "table" then for _, k in a do assert(k._seq) end else num(a, b or 0) end; return seq(a, b) end }
+	env.NumberSequenceKeypoint = { new = function(t, v) num(t, v); return seq(t, v) end }
+	env.NumberRange = { new = function(a, b) num(a, b or a); return seq(a, b) end }
+	env.ColorSequence = { new = function(a, b) if getmetatable(a) ~= C3 then for _, k in a do assert(k._seq) end end; return seq(a, b) end }
+	env.ColorSequenceKeypoint = { new = function(t, c) num(t); assert(getmetatable(c) == C3); return seq(t, c) end }
+	EVENTS.MouseEnter = true; EVENTS.MouseLeave = true
+	function METHODS.Play(o) assert(o._class == "Sound"); Mock.count.played = (Mock.count.played or 0) + 1 end
+	function METHODS.Stop(o) assert(o._class == "Sound") end
+	local strict, SEQ = Inst.__newindex, { UIGradient = true, ParticleEmitter = true, Trail = true, Beam = true }
+	Inst.__newindex = function(o, k, v) -- gradients and emitters take a sequence where a part takes a number or a colour
+		if SEQ[o._class] and (k == "Transparency" or k == "Color" or k == "Size") then
+			assert(type(v) == "table" and v._seq, k .. " wants a sequence on " .. o._class)
+			rawget(o, "_props")[k] = v
+			return
+		end
+		return strict(o, k, v)
+	end
+end
 Mock.env, Mock.new, Mock.game = env, new, game
 return Mock

@@ -1,7 +1,9 @@
 --!nolint
--- CityView: Kagerō City as Roblox parts. The buildings' shells are built once (the skyline is always there); everything at
--- street level — ground, walls, trees, lamps, shopfronts, lights — is built in 16-tile chunks around the player and taken
--- away again behind them, as the web game did. Nothing here can be bumped into: the simulation does the colliding.
+-- CityView: Kagerō City as Roblox parts. The buildings' shells, the megabuildings out in the bay and the bridges between
+-- the towers are built once (the skyline is always there); everything at street level — ground, walls, trees, lamps,
+-- shopfronts, what hangs off the walls, lights — is built in 16-tile chunks around the player and taken away again behind
+-- them, as the web game did; and the fine work (balconies, rails, litter, cans in the kiosks) only in the chunks right
+-- round the player. Nothing here can be bumped into: the simulation does the colliding.
 local Draw = require(script.Parent.Draw)
 local S, V, hex, rgbs = Draw.S, Draw.V, Draw.hex, Draw.rgbs
 local M = Enum.Material
@@ -11,7 +13,7 @@ return function(G)
 	local tile, floor = G.tile, math.floor
 	local CH = 16
 	local CW, CHN = W // CH, H // CH -- 40 x 31 chunks
-	local RADIUS, LIGHT_RADIUS = 3, 1
+	local RADIUS, LIGHT_RADIUS, FINE = 3, 1, 1
 
 	local root = Instance.new("Folder"); root.Name = "Kagero"; root.Parent = workspace
 	local static = Instance.new("Folder"); static.Name = "Static"; static.Parent = root
@@ -25,7 +27,7 @@ return function(G)
 		local cx, cy = math.clamp(floor(x / (CH * TS)), 0, CW - 1), math.clamp(floor(y / (CH * TS)), 0, CHN - 1)
 		local k = cy * CW + cx
 		local b = byChunk[k]
-		if not b then b = { props = {}, lights = {}, buildings = {}, covers = {}, dumpsters = {}, inks = {} }; byChunk[k] = b end
+		if not b then b = { props = {}, lights = {}, buildings = {}, covers = {}, dumpsters = {}, inks = {}, poles = {}, wires = {}, signals = {}, curbs = {} }; byChunk[k] = b end
 		return b
 	end
 	for _, p in G.props do table.insert(bucket(p.x, p.y).props, p) end
@@ -34,10 +36,13 @@ return function(G)
 	for _, c in G.coverSpots do table.insert(bucket(c.x, c.y).covers, c) end
 	for _, d in G.dumpsters do table.insert(bucket(d.x, d.y).dumpsters, d) end
 	for _, k in G.pois.ink do table.insert(bucket(k.x, k.y).inks, k) end
+	for _, name in { "poles", "wires", "signals", "curbs" } do for _, q in G.street[name] do table.insert(bucket(q.x, q.y)[name], q) end end
 
 	-- ------------------------------------------------------------ the buildings' shells, the sea, the road markings
 	local Buildings = require(script.Parent.Buildings)(G)
-	local gableRoof = Buildings.gableRoof
+	local Furniture = require(script.Parent.Furniture)(G)
+	local Relief = require(script.Parent.Relief)(G, Buildings)
+	local Skyline = require(script.Parent.Skyline)(G, Buildings)
 	local function dim(c, k) return Color3.new(c.R * k, c.G * k, c.B * k) end
 
 	-- Built over several frames, so the loading screen can count it up. step(done, total) is called as it goes.
@@ -68,13 +73,24 @@ return function(G)
 			Buildings.shell(static, b)
 			if i % 120 == 0 then step(i, total); task.wait() end
 		end
+		-- the megabuildings out in the bay, and the bridges between the towers
+		Skyline.build(static, function() step(total, total); task.wait() end)
+		Skyline.spans(static)
 		-- the roofs that lift away while you are indoors
 		for _, R in G.roofed do
-			local col, over = hex(R.col), R.over or 2
-			local x0, y0, x1, y1 = R.x0 * TS - over, R.y0 * TS - over, (R.x1 + 1) * TS + over, (R.y1 + 1) * TS + over
-			R.parts = { Draw.box(static, x0, y0, x1, y1, R.wh, R.wh + 4, dim(col, R.hip and 0.6 or 1), M.Slate) }
-			if R.hip then for _, w in gableRoof(static, R.hip, over, col) do table.insert(R.parts, w) end end
-			if R.trim then table.insert(R.parts, Draw.box(static, x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5, R.wh + 1, R.wh + 2.5, rgbs(R.trim), M.Neon)) end
+			local col = hex(R.col)
+			local x0, y0, x1, y1 = R.x0 * TS, R.y0 * TS, (R.x1 + 1) * TS, (R.y1 + 1) * TS
+			if R.hip then -- tiled, and hanging out over the walls
+				local hp = R.hip
+				R.parts = Draw.hip(static, hp.x0, hp.z0, hp.x1, hp.z1, hp.y, hp.rise, col, M.Slate)
+				table.insert(R.parts, Draw.box(static, hp.x0, hp.z0, hp.x1, hp.z1, hp.y - 3, hp.y, dim(col, 0.5), M.Wood))
+			else -- flat, behind a low wall
+				local up = dim(col, 1.4)
+				R.parts = { Draw.box(static, x0, y0, x1, y1, R.wh, R.wh + 4, col, M.Slate),
+					Draw.box(static, x0, y0, x1, y0 + 3, R.wh + 4, R.wh + 9, up, M.Concrete), Draw.box(static, x0, y1 - 3, x1, y1, R.wh + 4, R.wh + 9, up, M.Concrete),
+					Draw.box(static, x0, y0 + 3, x0 + 3, y1 - 3, R.wh + 4, R.wh + 9, up, M.Concrete), Draw.box(static, x1 - 3, y0 + 3, x1, y1 - 3, R.wh + 4, R.wh + 9, up, M.Concrete) }
+				if R.trim then table.insert(R.parts, Draw.box(static, x0 - 1, y0 - 1, x1 + 1, y1 + 1, R.wh + 5, R.wh + 7, rgbs(R.trim), M.Neon)) end
+			end
 			R.shown = true
 		end
 		step(#G.buildings, #G.buildings)
@@ -113,9 +129,7 @@ return function(G)
 			end
 		end end
 	end
-	local function thash(x, y) return (bit32.bxor((x * 73856093) % 4294967296, (y * 19349663) % 4294967296) % 1000) / 1000 end
 	local WARM, DARKGLASS = Color3.fromRGB(255, 200, 140), hex("#0b0f18")
-	local LEAF = { hex("#1e4a2c"), hex("#255a34"), hex("#1a3f28"), hex("#2c5f33") }
 	
 	local lampView = {} -- lamp prop -> { head, colour }
 	local function lampHead(p)
@@ -132,80 +146,23 @@ return function(G)
 	local function buildChunk(cx, cy)
 		local model = Instance.new("Model"); model.Name = cx .. "_" .. cy
 		local tx0, ty0 = cx * CH, cy * CH
-		local chunk = { model = model, lights = {}, cx = cx, cy = cy, lamps = {} }
+		local chunk = { model = model, lights = {}, cx = cx, cy = cy, lamps = {}, signals = {} }
 		-- the ground
 		greedy(function(i, j) return GCLASS[tile(tx0 + i, ty0 + j)] end, function(c, i, j, w, h)
 			local g = GROUND[c]
-			Draw.box(model, (tx0 + i) * TS, (ty0 + j) * TS, (tx0 + i + w) * TS, (ty0 + j + h) * TS, -3 - g[3], -g[3], g[1], g[2])
+			local p = Draw.box(model, (tx0 + i) * TS, (ty0 + j) * TS, (tx0 + i + w) * TS, (ty0 + j + h) * TS, -3 - g[3], -g[3], g[1], g[2])
+			if c == 8 or c == 11 then p.Reflectance = 0.1 elseif c == 7 then p.Reflectance = 0.2 end -- the road is wet
 		end)
-		-- what stands on it in runs: walls, fences, stacks of crates
-		greedy(function(i, j)
-			local x, y = tx0 + i, ty0 + j
-			local k = tile(x, y)
-			if k == T.WALL then local R = G.roofedAt(x, y); return R and ("R" .. R.wh .. R.wall) or "W" end
-			if k == T.FENCE then return "F" end
-			if k == T.CRATE then return "C" end
-			return nil
-		end, function(c, i, j, w, h)
-			local x0, y0, x1, y1 = (tx0 + i) * TS, (ty0 + j) * TS, (tx0 + i + w) * TS, (ty0 + j + h) * TS
-			local kind = c:sub(1, 1)
-			if kind == "W" then Draw.box(model, x0, y0, x1, y1, 0, 40, hex("#6f6a62"), M.Concrete).CastShadow = true
-			elseif kind == "R" then Draw.box(model, x0 + 4, y0 + 4, x1 - 4, y1 - 4, 0, tonumber(c:sub(2, 3)), hex(c:sub(4)), M.Concrete).CastShadow = true
-			elseif kind == "F" then
-				local f = Draw.box(model, x0, y0 + 12, x1, y1 - 12, 0, 34, hex("#6a707b"), M.DiamondPlate)
-				f.Transparency = 0.35
-			else Draw.box(model, x0 + 3, y0 + 3, x1 - 3, y1 - 3, 0, 22, hex("#6b4a2e"), M.WoodPlanks) end
-		end)
-		-- what stands on it one at a time: trees, bushes, stone lanterns, vending machines
-		for j = 0, CH - 1 do for i = 0, CH - 1 do
-			local x, y = tx0 + i, ty0 + j
-			local k = tile(x, y)
-			local mx, my, hsh = (x + 0.5) * TS, (y + 0.5) * TS, thash(x, y)
-			if k == T.TREE then
-				local ox, oy = (hsh - 0.5) * 10, (thash(y, x) - 0.5) * 10
-				Draw.part(model, Vector3.new(0.9, 9, 0.9), CFrame.new((mx + ox) * S, 4.5, (my + oy) * S), hex("#3a2a1e"), M.Wood)
-				local pink = x < 146 and y < 44 and hsh < 0.18 -- a few cherry trees in the old gardens
-				Draw.part(model, Vector3.new(7.5 + hsh * 2, 7 + hsh * 2, 7.5 + hsh * 2), CFrame.new((mx + ox) * S, 11.5 + hsh, (my + oy) * S), pink and hex("#c8839c") or LEAF[floor(hsh * 4) + 1], M.Grass, "ball")
-			elseif k == T.BUSH then
-				Draw.part(model, Vector3.new(6.5, 3.4 + hsh, 6.5), CFrame.new(mx * S, 1.5, my * S), LEAF[floor(hsh * 4) + 1], M.Grass, "ball")
-			elseif k == T.LANTERN then
-				Draw.part(model, Vector3.new(1.2, 5.5, 1.2), CFrame.new(mx * S, 2.75, my * S), hex("#77746c"), M.Slate)
-				Draw.part(model, Vector3.new(1.6, 1.4, 1.6), CFrame.new(mx * S, 6.2, my * S), WARM, M.Neon)
-				Draw.part(model, Vector3.new(2.4, 0.5, 2.4), CFrame.new(mx * S, 7.1, my * S), hex("#55534d"), M.Slate)
-			elseif k == T.VEND then
-				local y1 = (y + 1) * TS
-				Draw.box(model, mx - 10, y1, mx + 10, y1 + 7, 0, 30, hex("#1d3a5e"), M.Metal)
-				Draw.box(model, mx - 8, y1 + 7, mx + 8, y1 + 7.6, 8, 27, hex("#bfe0ff"), M.Neon)
-			end
-		end end
+		-- what stands on the tiles: walls, gates, fences, crates, stone lanterns, trees, hedges, kiosks
+		Furniture.tiles(model, nil, tx0, ty0, CH)
 		local data = byChunk[cy * CW + cx]
 		if data then
 			for _, p in data.props do
 				if p.type == "lamp" then
-					local top = G.lampTop(p)
-					local col = rgbs(p.col)
-					Draw.part(model, Vector3.new(0.35, top * S, 0.35), CFrame.new(p.x * S, top * S / 2, p.y * S), hex("#2a2c31"), M.Metal)
-					local head
-					if p.old then head = Draw.part(model, Vector3.new(1.1, 1.3, 1.1), CFrame.new(p.x * S, top * S, p.y * S), col, M.Neon, "ball")
-					else head = Draw.part(model, Vector3.new(2.6, 0.45, 1.1), CFrame.new(p.x * S, top * S, p.y * S), col, M.Neon) end
+					local head, col = Furniture.lamp(model, nil, p)
 					lampView[p] = { head = head, color = col }; table.insert(chunk.lamps, p)
 					lampHead(p)
-				elseif p.type == "chochin" then
-					Draw.part(model, Vector3.new(0.08, 3, 0.08), CFrame.new(p.x * S, 13.5, p.y * S), hex("#201a18"))
-					Draw.part(model, Vector3.new(1.5, 1.9, 1.5), CFrame.new(p.x * S, 11.4, p.y * S), Color3.fromRGB(255, 70, 45), M.Neon, "ball")
-				elseif p.type == "torii" then
-					local red = hex("#b3261e")
-					Draw.box(model, p.x - 34, p.y - 3, p.x - 26, p.y + 3, 0, 78, red, M.Wood)
-					Draw.box(model, p.x + 26, p.y - 3, p.x + 34, p.y + 3, 0, 78, red, M.Wood)
-					Draw.box(model, p.x - 46, p.y - 4, p.x + 46, p.y + 4, 78, 86, red, M.Wood)
-					Draw.box(model, p.x - 38, p.y - 3, p.x + 38, p.y + 3, 62, 67, red, M.Wood)
-				elseif p.type == "shop" or p.type == "sign" then
-					local col = p.type == "shop" and Color3.fromRGB(0, 240, 255) or rgbs(p.col)
-					local board = Draw.box(model, p.x - 34, p.y - 1, p.x + 34, p.y + 1, 52, 70, hex("#0a0c12"), M.SmoothPlastic)
-					local text = p.type == "shop" and "黒猫 KURONEKO ARMS" or p.text
-					Draw.sign(board, Enum.NormalId.Front, text, col); Draw.sign(board, Enum.NormalId.Back, text, col)
-					Draw.box(model, p.x - 35, p.y - 1.4, p.x + 35, p.y + 1.4, 50.5, 52, col, M.Neon)
-				end
+				else Furniture.prop(model, nil, p) end
 			end
 			for _, k in data.inks do -- a tattoo parlour's sign
 				local col = hex("#b08aff")
@@ -214,14 +171,13 @@ return function(G)
 				Draw.sign(board, Enum.NormalId.Front, "彫", col); Draw.sign(board, Enum.NormalId.Back, "彫", col)
 				Draw.box(model, k.x - 11, k.y - 15.4, k.x + 11, k.y - 12.6, 42.5, 44, col, M.Neon)
 			end
-			for _, c in data.covers do -- a car laid up under a tarpaulin
-				Draw.part(model, Vector3.new(21 * S, 14 * S, 44 * S), Draw.at(c.x, 7, c.y, c.ang), hex("#566070"), M.Fabric)
-			end
-			for _, d in data.dumpsters do
-				Draw.box(model, d.x - d.hw, d.y - d.hd, d.x + d.hw, d.y + d.hd, 0, 16, hex("#2f5a3c"), M.Metal)
-				Draw.box(model, d.x - d.hw - 0.5, d.y - d.hd - 0.5, d.x + d.hw + 0.5, d.y + d.hd + 0.5, 16, 17.5, hex("#24452e"), M.Metal)
-			end
-			for _, b in data.buildings do Buildings.detail(model, b) end -- windows, shopfronts, roofs, signs
+			for _, c in data.covers do Furniture.covered(model, nil, c) end
+			for _, d in data.dumpsters do Relief.dumpster(model, nil, d) end
+			for _, b in data.buildings do Buildings.detail(model, b); Relief.build(model, nil, b) end -- windows, shopfronts, roofs, signs, and what hangs off the walls
+			for _, q in data.poles do Furniture.pole(model, nil, q) end
+			for _, q in data.wires do Furniture.wire(model, nil, q) end
+			for _, q in data.signals do local sig = Furniture.signal(model, nil, q); Furniture.tickSignal(sig); table.insert(chunk.signals, sig) end
+			for _, q in data.curbs do Furniture.curb(model, nil, q) end
 			for _, l in data.lights do -- the pools of light the simulation hides and exposes you by
 				local hgt = l.lantern and 26 or l.clip and 38 or l.r >= 140 and 60 or l.r <= 90 and 30 or 70
 				local col = l.col and rgbs(l.col) or WARM
@@ -236,6 +192,24 @@ return function(G)
 		model.Parent = chunksFolder
 		return chunk
 	end
+	-- the fine work of a chunk: built when the player comes close, taken away when they leave
+	local function buildFine(c)
+		local model = Instance.new("Model"); model.Name = "Fine"
+		local tx0, ty0 = c.cx * CH, c.cy * CH
+		Furniture.tiles(nil, model, tx0, ty0, CH)
+		local data = byChunk[c.cy * CW + c.cx]
+		if data then
+			for _, p in data.props do if p.type == "lamp" then Furniture.lamp(nil, model, p) end end
+			for _, d in data.dumpsters do Relief.dumpster(nil, model, d) end
+			for _, b in data.buildings do Relief.build(nil, model, b) end
+			for _, q in data.poles do Furniture.pole(nil, model, q) end
+			for _, q in data.wires do Furniture.wire(nil, model, q) end
+			for _, q in data.signals do Furniture.signal(nil, model, q) end
+			for _, q in data.curbs do Furniture.curb(nil, model, q) end
+		end
+		model.Parent = c.model
+		c.fine = model
+	end
 	local function freeChunk(c)
 		for _, l in c.lights do l.inst = nil; l.near = false end
 		for _, p in c.lamps do lampView[p] = nil end
@@ -243,7 +217,7 @@ return function(G)
 	end
 
 	-- ------------------------------------------------------------ keeping the right chunks standing
-	local live, lastKey = {}, nil
+	local live, lastKey, tick = {}, nil, 0
 	local queue = {}
 	local function plan(pcx, pcy)
 		queue = {}
@@ -256,6 +230,7 @@ return function(G)
 			local far = math.abs(c.cx - pcx) > RADIUS + 1 or math.abs(c.cy - pcy) > RADIUS + 1
 			if far then freeChunk(c); live[k] = nil
 			else
+				if c.fine and (math.abs(c.cx - pcx) > FINE or math.abs(c.cy - pcy) > FINE) then c.fine:Destroy(); c.fine = nil end
 				local near = math.abs(c.cx - pcx) <= LIGHT_RADIUS and math.abs(c.cy - pcy) <= LIGHT_RADIUS
 				for _, l in c.lights do l.near = near; if l.inst then l.inst.Enabled = near and not l.off end end
 			end
@@ -277,6 +252,18 @@ return function(G)
 				for _, l in c.lights do l.near = near; if l.inst then l.inst.Enabled = near and not l.off end end
 			end
 		end
+		if #queue == 0 or (budget or 1) > 1 then -- then the fine work of the nearest chunks, one a frame
+			for dy = -FINE, FINE do
+				local built = false
+				for dx = -FINE, FINE do
+					local c = live[(pcy + dy) * CW + pcx + dx]
+					if c and not c.fine and math.abs(c.cx - pcx) <= FINE and math.abs(c.cy - pcy) <= FINE then buildFine(c); built = true; break end
+				end
+				if built then break end
+			end
+		end
+		tick += 1
+		if tick % 8 == 0 then for _, c in live do for _, sig in c.signals do Furniture.tickSignal(sig) end end end -- the traffic lights change
 		-- indoors, the roof over your head is taken off
 		local inside = G.underRoof(px, py, pz) and G.roofedAt(floor(px / TS), floor(py / TS)) or nil
 		for _, R in G.roofed do

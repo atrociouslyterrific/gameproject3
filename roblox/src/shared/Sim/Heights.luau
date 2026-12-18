@@ -2,7 +2,7 @@
 -- Heights: how tall everything is, and the questions that depend on it — what you can stand on, what stops a line of sight
 -- or a shot at a given height, which street lamp a shot breaks. In the web game this lived in js/city3d.js beside the code
 -- that drew the city; here it is only the part the simulation needs. Buildings are plain boxes of the height the web game
--- gave them (the same random roll), and tiled roofs are simple gables.
+-- gave them (the same random roll), and tiled roofs are hips, as there.
 return function(G)
 	local T, TS, W, H = G.T, G.TS, G.MW, G.MH
 	local tile, floor = G.tile, math.floor
@@ -23,14 +23,15 @@ return function(G)
 	}
 	G.STY = STY
 
-	-- a gable: the ridge runs the long way, and the roof rises from the two long edges to it
-	local function gable(X0, Z0, X1, Z1, y, rise)
+	-- A hip roof: it hangs `over` past the walls, and rises from all four eaves towards a ridge along the middle of the long way.
+	local function hip(X0, Z0, X1, Z1, y, rise, over)
+		X0 -= over; Z0 -= over; X1 += over; Z1 += over
 		local alongX = (X1 - X0) >= (Z1 - Z0)
-		return { x0 = X0, z0 = Z0, x1 = X1, z1 = Z1, y = y, rise = rise, alongX = alongX, half = (alongX and (Z1 - Z0) or (X1 - X0)) / 2 }
+		return { x0 = X0, z0 = Z0, x1 = X1, z1 = Z1, y = y, rise = rise, alongX = alongX, half = math.min(X1 - X0, Z1 - Z0) / 2 }
 	end
-	local function gableAt(r, x, z)
-		local d = r.alongX and math.min(z - r.z0, r.z1 - z) or math.min(x - r.x0, r.x1 - x)
-		return r.y + r.rise * math.min(1, math.max(0, d) / r.half)
+	-- its surface height is its eave height plus a rise that grows with the distance from the nearest edge
+	local function hipAt(r, x, z)
+		return r.y + r.rise * math.min(1, math.max(0, math.min(x - r.x0, r.x1 - x, z - r.z0, r.z1 - z)) / r.half)
 	end
 
 	local bidx = buffer.create(W * H * 4) -- which building stands on each tile (-1: none)
@@ -49,7 +50,7 @@ return function(G)
 		b.h = Ht; b.floors = floors; b.f0 = f0; b.fh = st.fh
 		if st.original then b.jobHeight = Ht + (floorsFor(st.original) - floors) * st.fh end -- saved rooftop job ids depend on the original ranking
 		local X0, Z0, X1, Z1 = b.x0 * TS, b.y0 * TS, (b.x1 + 1) * TS, (b.y1 + 1) * TS
-		if st.hip then b.hip = gable(X0, Z0, X1, Z1, Ht, math.min(X1 - X0, Z1 - Z0) * 0.3) end
+		if st.hip then b.hip = hip(X0, Z0, X1, Z1, Ht, math.min(X1 - X0, Z1 - Z0) * 0.3, 5) end
 		for y = b.y0, b.y1 do for x = b.x0, b.x1 do buffer.writei32(bidx, (y * W + x) * 4, bi) end end
 		-- a dumpster in the alley beside some of them: somewhere to leave a body
 		if DUMP[b.style] then
@@ -71,13 +72,18 @@ return function(G)
 		{ x0 = 102, y0 = 28, x1 = 109, y1 = 34, wh = 46, wall = "#e6dfcc", col = "#5a637a", rise = 30, over = 10 }, -- tea house
 	}
 	G.roofed = ROOFED
+	function G.buildingAt(tx, ty) -- the building standing on a tile, if any
+		if tx < 0 or ty < 0 or tx >= W or ty >= H then return nil end
+		local i = buffer.readi32(bidx, (ty * W + tx) * 4)
+		return i >= 0 and G.buildings[i] or nil
+	end
 	local roofIdx = {} -- tile -> roofed interior
 	for _, R in ROOFED do
-		if R.rise then R.hip = gable(R.x0 * TS, R.y0 * TS, (R.x1 + 1) * TS, (R.y1 + 1) * TS, R.wh, R.rise) end
+		if R.rise then R.hip = hip(R.x0 * TS, R.y0 * TS, (R.x1 + 1) * TS, (R.y1 + 1) * TS, R.wh, R.rise, R.over) end
 		for y = R.y0, R.y1 do for x = R.x0, R.x1 do roofIdx[y * W + x] = R end end
 	end
 	local function roofedAt(tx, ty) return roofIdx[ty * W + tx] end
-	local function surf(R, x, y) if R.hip then return gableAt(R.hip, x, y) end return R.wh + 4 end
+	local function surf(R, x, y) if R.hip then return hipAt(R.hip, x, y) end return R.wh + 4 end
 	G.roofedAt = roofedAt
 
 	local TOP = { [T.WALL] = 40, [T.FENCE] = 34, [T.CRATE] = 22 } -- height you can stand at on walls, fences and crates
@@ -87,7 +93,7 @@ return function(G)
 		if tx < 0 or ty < 0 or tx >= W or ty >= H then return 0 end
 		local i = ty * W + tx
 		local b = buffer.readi32(bidx, i * 4)
-		if b >= 0 then local B = G.buildings[b]; return B.hip and gableAt(B.hip, x, y) or B.h end
+		if b >= 0 then local B = G.buildings[b]; return B.hip and hipAt(B.hip, x, y) or B.h end
 		local R = roofIdx[i]
 		if R then return surf(R, x, y) end
 		return TOP[buffer.readu8(G.map, i)] or 0

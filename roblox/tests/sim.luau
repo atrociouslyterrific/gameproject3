@@ -1,7 +1,7 @@
 --!nolint
 -- Headless check of the simulation: luau tests/sim.luau   (run from the roblox/ folder)
 local G = {}
-for _, name in { "World", "City", "Sites", "Heights", "Npc", "Civ", "Vehicles", "Player", "Quests", "Magic", "Tutorial", "Saves" } do
+for _, name in { "World", "City", "Sites", "Heights", "Npc", "Civ", "Vehicles", "Street", "Player", "Quests", "Magic", "Tutorial", "Saves" } do
 	(require("../src/shared/Sim/" .. name) :: any)(G)
 end
 local function check(ok, what) if not ok then error("FAILED: " .. what, 2) end; print("ok   " .. what) end

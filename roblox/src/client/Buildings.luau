@@ -18,8 +18,9 @@ return function(G)
 	local function round(v) return floor(v + 0.5) end
 	local function dim(c, k) return Color3.new(min(1, c.R * k), min(1, c.G * k), min(1, c.B * k)) end
 	local function mul(a, b) return Color3.new(a.R * b.R, a.G * b.G, a.B * b.B) end
-	local function hash(x, y, k) return (bit32.bxor((x * 73856093) % 4294967296, (y * 19349663) % 4294967296, ((k or 0) * 83492791) % 4294967296) % 10007) / 10007 end
+	local hash = G.hash
 	local function pick(list, r) return list[floor(r * #list) % #list + 1] end
+	local NOR = { { 0, 1 }, { 1, 0 }, { 0, -1 }, { -1, 0 } } -- which way each wall faces: south, east, north, west
 	local NIGHT = 0.72 -- (the web game lights its walls itself; here the night does some of it, so colours start a little down)
 
 	-- bay width, wall tints, and what the wall is made of (the web game's wall textures, as a colour and a material)
@@ -43,8 +44,8 @@ return function(G)
 	local CONCS = { "#7c7a78", "#6b7079", "#857c72", "#5f656f", "#777069" }
 	local NEON = G.neonPalette
 	local ADS = { { "KUROGANE CORP  黒鉄", NEON[4] }, { "OPTICS // 09  視", NEON[2] }, { "SYNTH-RAMEN 24H  麺", NEON[1] }, { "CYBER-INK  彫", NEON[1] }, { "KAGERŌ RAIL  急行", NEON[4] }, { "NEON-X  電脳", NEON[2] } }
-	local VSIGN = { "酒\n場", "寿\n司", "麻\n雀", "薬\n局", "居\n酒\n屋", "電\n脳", "夜\n市", "餃\n子" }
-	local HSIGN = { "ラーメン 一番", "居酒屋 鳥よし", "薬局 夜間", "コンビニ OPEN", "電脳遊戯 VR", "義肢 LAB", "弁当 ほかほか", "餃子 満月" }
+	local VSIGN = { "居\n酒\n屋", "カ\nラ\nオ\nケ", "ラ\n|\nメ\nン", "麻\n雀", "ス\nナ\nッ\nク", "焼\n鳥", "寿\n司", "バ\n|" } -- the web game's own eight
+	local HSIGN = { "交番", "黒猫", "赤い蝶", "陽炎駅", "ホテル", "酒場", "薬局", "質屋" }
 	local DARK, GLASS, STEEL = hex("#1c1d22"), hex("#0b0f18"), hex("#5a606b")
 	local LIT = { hex("#8a7446"), hex("#7d6a40"), hex("#5f7086"), hex("#8a6a4c") }
 	local function tone(c, y) return dim(c, 1 + 0.95 * math.clamp((y - 70) / 150, 0, 1)) end
@@ -133,11 +134,38 @@ return function(G)
 		-- which walls face a street (south, east, north, west), and so which have a shopfront
 		local cxm, cym = floor((b.x0 + b.x1) / 2), floor((b.y0 + b.y1) / 2)
 		local past = { { cxm, b.y1 + 1 }, { b.x1 + 1, cym }, { cxm, b.y0 - 1 }, { b.x0 - 1, cym } }
-		v.front = {}
+		v.front, v.street, v.room = {}, {}, {}
 		for k, q in past do
 			local t = G.tile(q[1], q[2])
 			local street = t == T.SIDEWALK or t == T.PLAZA or t == T.ROAD or t == T.CROSS
 			v.front[k] = st.front == true and (street or k == 1)
+			v.street[k] = street
+			local m = 3 -- how many tiles of open air there are in front of this wall, up to three
+			local nx, nz = NOR[k][1], NOR[k][2]
+			for i = (k % 2 == 0) and b.y0 or b.x0, (k % 2 == 0) and b.y1 or b.x1 do
+				for j = 1, m do
+					local q
+					if k % 2 == 0 then q = G.tile((nx > 0 and b.x1 or b.x0) + nx * j, i) else q = G.tile(i, (nz > 0 and b.y1 or b.y0) + nz * j) end
+					if q == T.BUILDING or q == T.WALL or q == T.CONTAINER or q == T.VEND then m = j - 1; break end
+				end
+			end
+			v.room[k] = m
+		end
+		v.bays = {} -- bay windows: on some houses upstairs, and up the whole height of some of the mixed blocks
+		if (b.style == "house" and up > 1) or (b.style == "mixed" and up > 0) then
+			local rb, house = G.rng(b.seed + 7411), b.style == "house"
+			for k = 1, 4 do
+				local len = (k % 2 == 0) and D or W
+				local n = max(1, round(len / st.bay))
+				local w = len / n
+				if v.room[k] > 0 and rb() <= (house and 0.4 or 0.5) then
+					for i = 0, n - 1, 2 do
+						local y0, y1 = house and 48 or b.f0 + 7, b.f0 + (house and 2 or up) * b.fh - (house and 7 or 8)
+						local c, hw = (i + 0.5) * w, w * 0.3
+						if not (y1 - y0 < 12 or math.abs(c - len / 2) < hw + 9) then v.bays[#v.bays + 1] = { k = k, c = c, hw = hw, d = 5.2, y0 = y0, y1 = y1 } end
+					end
+				end
+			end
 		end
 		if v.mega then -- the crown: three steps up in the north-west corner, clear of the middle of the roof
 			local w, d, h = min(W * 0.36, W / 2 - 28), min(D * 0.34, D / 2 - 28), min(36, b.h * 0.075)
@@ -157,22 +185,6 @@ return function(G)
 	end
 
 	local function ring(parent, R, d, y0, y1, col, mat) return Draw.box(parent, R.X0 - d, R.Z0 - d, R.X1 + d, R.Z1 + d, y0, y1, col, mat) end
-	-- A gable: two wedges meeting at the ridge (a wedge is tall at its back, +Z, and comes down to nothing at its front).
-	local function gableRoof(parent, hip, over, color)
-		local x0, z0, x1, z1 = hip.x0 - over, hip.z0 - over, hip.x1 + over, hip.z1 + over
-		local rise = hip.rise * S
-		local out = {}
-		if hip.alongX then
-			local len, half, mid = (x1 - x0) * S, (z1 - z0) / 2 * S, (z0 + z1) / 2
-			out[1] = Draw.part(parent, Vector3.new(len, rise, half), CFrame.new((x0 + x1) / 2 * S, hip.y * S + rise / 2, (z0 + mid) / 2 * S), color, M.Slate, "wedge")
-			out[2] = Draw.part(parent, Vector3.new(len, rise, half), CFrame.new((x0 + x1) / 2 * S, hip.y * S + rise / 2, (mid + z1) / 2 * S) * CFrame.Angles(0, math.pi, 0), color, M.Slate, "wedge")
-		else
-			local len, half, mid = (z1 - z0) * S, (x1 - x0) / 2 * S, (x0 + x1) / 2
-			out[1] = Draw.part(parent, Vector3.new(len, rise, half), CFrame.new((x0 + mid) / 2 * S, hip.y * S + rise / 2, (z0 + z1) / 2 * S) * CFrame.Angles(0, math.pi / 2, 0), color, M.Slate, "wedge")
-			out[2] = Draw.part(parent, Vector3.new(len, rise, half), CFrame.new((mid + x1) / 2 * S, hip.y * S + rise / 2, (z0 + z1) / 2 * S) * CFrame.Angles(0, -math.pi / 2, 0), color, M.Slate, "wedge")
-		end
-		return out
-	end
 	-- A board with writing on both sides. alongX: it runs east-west (and is read from north and south).
 	local function board(parent, x, z, alongX, hw, y0, y1, text, col, thick)
 		local t = thick or 1
@@ -184,7 +196,7 @@ return function(G)
 		return p
 	end
 
-	local B = { gableRoof = gableRoof, plan = plan }
+	local B = { plan = plan, board = board, tone = tone, dim = dim, STYLE = STYLE }
 
 	-- ------------------------------------------------------------ the shell
 	function B.shell(parent, b)
@@ -192,7 +204,11 @@ return function(G)
 		local R, st, h = v.R, v.st, b.h
 		if b.style == "house" then
 			Draw.box(parent, R.X0, R.Z0, R.X1, R.Z1, 0, h, v.wall, st.mat).CastShadow = true
-			if b.hip then gableRoof(parent, b.hip, 5, v.roof) end
+			if b.hip then -- a tiled hip roof, and the dark board under its eaves
+				local hp = b.hip
+				Draw.hip(parent, hp.x0, hp.z0, hp.x1, hp.z1, hp.y, hp.rise, v.roof, M.Slate)
+				Draw.box(parent, hp.x0, hp.z0, hp.x1, hp.z1, hp.y - 3, hp.y, dim(v.roof, 0.5), M.Wood)
+			end
 			return
 		end
 		if b.style == "container" then Draw.box(parent, R.X0, R.Z0, R.X1, R.Z1, 0, h, v.wall, st.mat).CastShadow = true; return end
@@ -226,11 +242,15 @@ return function(G)
 		local nc = rgbs(pick(NEON, rn()))
 		local fins = nil -- neon running up the corners of the towers
 		if v.mega then fins = { tiers[1].y1 + 3, h - 4, v.trim, 1.15 }
-		elseif v.tall and rn() < 0.7 then fins = { b.f0 + 6, h - 4, nc, 1 } end
+		elseif v.tall then fins = { b.f0 + 6, h - 4, rn() < 0.7 and nc or nil, 1 } end
 		if fins then
-			local e = 0.9 * fins[4]
-			for _, c in { { R.X0 - 0.5, R.Z1 + 0.5 }, { R.X1 + 0.5, R.Z1 + 0.5 }, { R.X1 + 0.5, R.Z0 - 0.5 }, { R.X0 - 0.5, R.Z0 - 0.5 } } do
-				Draw.box(parent, c[1] - e, c[2] - e, c[1] + e, c[2] + e, fins[1], fins[2], fins[3], M.Neon)
+			local sz, hh, yc = fins[4], (fins[2] - fins[1]) * S, (fins[1] + fins[2]) / 2 * S
+			local fc = tone(v.conc, 200)
+			for k, c in { { R.X0, R.Z1, -1, 1 }, { R.X1, R.Z1, 1, 1 }, { R.X1, R.Z0, 1, -1 }, { R.X0, R.Z0, -1, -1 } } do -- a fin across each corner, neon in its groove
+				local turn = CFrame.Angles(0, (c[3] * c[4] > 0) and math.pi / 4 or -math.pi / 4, 0)
+				local o = -0.46 * sz
+				Draw.part(parent, Vector3.new(6.6 * sz * S, hh, 5.5 * sz * S), CFrame.new((c[1] + c[3] * o) * S, yc, (c[2] + c[4] * o) * S) * turn, fc, M.Concrete)
+				if fins[3] then o = 1.45 * sz; Draw.part(parent, Vector3.new(1.1 * sz * S, hh, 0.5 * S), CFrame.new((c[1] + c[3] * o) * S, yc, (c[2] + c[4] * o) * S) * turn, fins[3], M.Neon) end
 			end
 		end
 		if v.crown then
@@ -273,9 +293,13 @@ return function(G)
 						if not lit then band.Reflectance = 0.2 end
 					end
 					-- and piers between the bays, which make windows of it (one pier does for both sides of the building)
+					-- (on offices they are deep fins, which come out past the edge of the base where the wall stands back)
 					local nx, nz = min(7, max(1, round(wx / st.bay))), min(7, max(1, round(wz / st.bay)))
-					if wz >= 12 then for i = 1, nx - 1 do local x = Q.x0 + wx * i / nx; Draw.box(parent, x - 1.7, Q.z0 - 0.9, x + 1.7, Q.z1 + 0.9, t.y0, t.y1, v.wall, st.mat) end end
-					if wx >= 12 then for i = 1, nz - 1 do local z = Q.z0 + wz * i / nz; Draw.box(parent, Q.x0 - 0.9, z - 1.7, Q.x1 + 0.9, z + 1.7, t.y0, t.y1, v.wall, st.mat) end end
+					local office = b.style == "office"
+					local hw, dp = office and 0.9 or b.style == "apartment" and 2.1 or 1.7, office and t.inn + 2.2 or 1.7
+					local pc = office and tone(v.conc, (t.y0 + t.y1) / 2) or v.wall
+					if wz >= 12 then for i = 1, nx - 1 do local x = Q.x0 + wx * i / nx; Draw.box(parent, x - hw, Q.z0 - dp, x + hw, Q.z1 + dp, t.y0, t.y1, pc, st.mat) end end
+					if wx >= 12 then for i = 1, nz - 1 do local z = Q.z0 + wz * i / nz; Draw.box(parent, Q.x0 - dp, z - hw, Q.x1 + dp, z + hw, t.y0, t.y1, pc, st.mat) end end
 				end
 			end
 		end
@@ -292,13 +316,16 @@ return function(G)
 				local lit = r() < 0.75
 				local x0, z0, x1, z1 = strip(k, -0.5, 0.5, 4)
 				Draw.box(parent, x0, z0, x1, z1, 5, 36, lit and hex("#94804f") or GLASS, lit and M.Neon or M.SmoothPlastic) -- the shop window
-				x0, z0, x1, z1 = strip(k, 0, 5.8, 0)
-				Draw.box(parent, x0, z0, x1, z1, f0 + 1.2, f0 + 3, tone(v.conc, f0), M.Concrete) -- and the canopy over it
+				if b.neon then x0, z0, x1, z1 = strip(k, 5.7, 6.2, 2); Draw.box(parent, x0, z0, x1, z1, f0 + 1.9, f0 + 2.8, rgbs(b.neon), M.Neon) end -- neon in the edge of the canopy (Relief builds that)
 			end
 		end
-		if b.neon then -- a strip of neon in the edge of the canopy
-			Draw.box(parent, R.X0 + 2, R.Z1 + 5.7, R.X1 - 2, R.Z1 + 6.2, f0 + 1.7, f0 + 2.7, rgbs(b.neon), M.Neon)
-		end
+	end
+	-- a satellite dish on a post, tipped towards the southern sky
+	local function dish(parent, x, y, z, sz, t)
+		local a = 0.9 + t * 1.3
+		local hy = y + sz + 3.4
+		Draw.box(parent, x - 0.4, z - 0.4, x + 0.4, z + 0.4, y, hy, STEEL, M.Metal)
+		Draw.part(parent, Vector3.new(0.5 * S, sz * 2 * S, sz * 2 * S), CFrame.new(x * S, hy * S, z * S) * CFrame.Angles(0, -a, 0) * CFrame.Angles(0, 0, 0.75), hex("#a9afb8"), M.Metal, "cyl")
 	end
 	local function roofWork(parent, b, v, r)
 		local R, y, W, D = v.R, b.h, v.W, v.D
@@ -316,6 +343,8 @@ return function(G)
 		local qx, qz = W / 2 - 32, D / 2 - 32
 		if min(qx, qz) < 11 then -- a small roof: a hatch in one corner
 			Draw.box(parent, R.X0 + 6, R.Z0 + 6, R.X0 + 16, R.Z0 + 15, y, y + 7, dim(high, 0.9), M.Concrete)
+			Draw.box(parent, R.X0 + 5.4, R.Z0 + 5.4, R.X0 + 16.6, R.Z0 + 15.6, y + 7, y + 7.8, STEEL, M.Metal)
+			if min(W, D) > 40 then dish(parent, R.X1 - 10, y, R.Z1 - 12, 3.6, r()) end
 			return
 		end
 		local function corner(sx, sz, w, d)
@@ -328,6 +357,9 @@ return function(G)
 			local hh = 17 + r() * 4
 			Draw.box(parent, x0, z0, x1, z1, y, y + hh, dim(high, 0.85), M.Concrete)
 			Draw.box(parent, x0 - 1, z0 - 1, x1 + 1, z1 + 1, y + hh, y + hh + 1.4, STEEL, M.Metal)
+			local c = (x0 + x1) / 2 -- its door on the south side, and the lamp over it
+			Draw.box(parent, c - 4, z1, c + 4, z1 + 0.5, y, y + 13, hex("#3b4049"), M.Metal)
+			Draw.box(parent, c - 1.6, z1, c + 1.6, z1 + 1.2, y + 13.8, y + 14.6, Color3.new(1, 0.78, 0.48), M.Neon)
 		end
 		do -- north-east: an air-conditioning block on feet
 			local x0, z0, x1, z1 = corner(1, -1, 56, qz > 34 and min(40, qz - 20) or 12)
@@ -341,7 +373,11 @@ return function(G)
 			if r() < 0.5 then
 				local z = z0 + 6
 				while z + 6 <= z1 do Draw.box(parent, x0, z - 5, x1, z + 5, y, y + 4.5, Color3.new(0.16, 0.27, 0.3), M.Neon); z += 15 end
-			else Draw.box(parent, x0, z0, x1, z1, y, y + 3.4, hex("#5f646d"), M.DiamondPlate) end
+			else
+				Draw.box(parent, x0, z0, x1, z1, y, y + 3.4, hex("#5f646d"), M.DiamondPlate)
+				local n = max(1, floor((x1 - x0) / 15))
+				for i = 0, n - 1 do Draw.disc(parent, x0 + (x1 - x0) * (i + 0.5) / n, y + 3.6, (z0 + z1) / 2, 5.4, Color3.new(0.02, 0.02, 0.025), M.Metal) end
+			end
 		end
 		do -- south-west: a water tower, or a mast
 			local x0, z0, x1, z1 = corner(-1, 1, 40, 32)
@@ -350,10 +386,15 @@ return function(G)
 				Draw.box(parent, x - rad * 0.6, z - rad * 0.6, x + rad * 0.6, z + rad * 0.6, y, y + 11, hex("#4a4d55"), M.Metal)
 				Draw.part(parent, Vector3.new(15 * S, rad * 2 * S, rad * 2 * S), CFrame.new(x * S, (y + 18.5) * S, z * S) * CFrame.Angles(0, 0, math.pi / 2), hex("#6f6358"), M.WoodPlanks, "cyl")
 				Draw.disc(parent, x, y + 26.4, z, rad + 0.8, hex("#4d4a48"), M.Metal)
-			elseif y > 150 and not v.crown then
-				Draw.box(parent, x - 1, z - 1, x + 1, z + 1, y, y + 46, STEEL, M.Metal)
-				Draw.part(parent, Vector3.new(0.8, 0.8, 0.8), CFrame.new(x * S, (y + 47) * S, z * S), Color3.new(1, 0.05, 0.06), M.Neon, "ball")
-			end
+			elseif y > 150 and not v.crown then -- a lattice mast: four legs drawing together, and a red lamp
+				for i = 0, 3 do
+					local sx, sz = (i == 0 or i == 3) and -1 or 1, i < 2 and -1 or 1
+					Draw.bar(parent, { x + sx * 3.5, y, z + sz * 3.5 }, { x + sx * 0.98, y + 46, z + sz * 0.98 }, 0.7, 0.7, hex("#7b818c"), M.Metal)
+				end
+				for j = 1, 3 do local q = 3.5 * (1 - 0.72 * j / 4); Draw.box(parent, x - q, z - q, x + q, z + q, y + 46 * j / 4 - 0.3, y + 46 * j / 4 + 0.3, hex("#7b818c"), M.Metal) end
+				Draw.box(parent, x - 0.9, z - 0.9, x + 0.9, z + 0.9, y + 46, y + 48, Color3.new(1, 0.05, 0.06), M.Neon)
+				dish(parent, x1 - 3, y, z0 + 4, 4, r())
+			else dish(parent, x, y, z, 5, r()); dish(parent, x0 + 4, y, z1 - 4, 3.4, r()) end
 		end
 		if b.style == "office" then -- a landing pad let into the roof
 			local rad = min(46, W / 2 - 20, D / 2 - 20, G.hypot(max(24, W / 2 - 68), max(24, D / 2 - 48)) - 4, v.crown and G.hypot(v.mx - v.crown.X1, v.mz - v.crown.Z1) - 4 or 46)
@@ -364,6 +405,11 @@ return function(G)
 				Draw.box(parent, v.mx - rad * 0.29, v.mz - rad * 0.36, v.mx - rad * 0.19, v.mz + rad * 0.36, y + 0.7, y + 0.9, hex("#b9bec6"), M.SmoothPlastic)
 				Draw.box(parent, v.mx + rad * 0.19, v.mz - rad * 0.36, v.mx + rad * 0.29, v.mz + rad * 0.36, y + 0.7, y + 0.9, hex("#b9bec6"), M.SmoothPlastic)
 				Draw.box(parent, v.mx - rad * 0.2, v.mz - rad * 0.05, v.mx + rad * 0.2, v.mz + rad * 0.05, y + 0.7, y + 0.9, hex("#b9bec6"), M.SmoothPlastic)
+				for i = 0, 11 do -- lamps round the edge
+					local a = i / 12 * math.pi * 2
+					local lx, lz = v.mx + math.cos(a) * (rad + 0.9), v.mz + math.sin(a) * (rad + 0.9)
+					Draw.box(parent, lx - 0.5, lz - 0.5, lx + 0.5, lz + 0.5, y + 0.9, y + 1.6, v.mega and v.trim or Color3.new(1, 0.78, 0.48), M.Neon)
+				end
 			end
 		end
 	end
@@ -418,8 +464,6 @@ return function(G)
 		if b.style == "container" then return end
 		if b.style == "house" then
 			if r() < 0.55 then Draw.box(parent, v.mx - 8, R.Z1 - 1, v.mx + 8, R.Z1 + 0.5, 12, 24, hex("#7a6842"), M.Neon) end -- a lit window
-			if b.floors > 1 then ring(parent, R, 0.7, b.fh - 2, b.fh + 1.5, v.conc, M.Wood) end -- timber at the floor
-			ring(parent, R, 1.2, b.h - 3, b.h, v.conc, M.Wood)                                    -- and under the eaves
 			if b.floors > 1 and r() < 0.5 then Draw.box(parent, v.mx - 9, R.Z1 - 1, v.mx + 9, R.Z1 + 0.5, b.fh + 10, b.fh + 24, r() < 0.5 and hex("#7a6842") or GLASS, M.Neon) end
 			return
 		end
@@ -431,16 +475,6 @@ return function(G)
 		if v.st.front then shopfront(parent, b, v, r) end
 		if b.style == "industrial" then -- a roller door on the street side
 			Draw.box(parent, v.mx - 14, R.Z1 - 0.5, v.mx + 14, R.Z1 + 0.6, 0, 32, hex("#3a3d42"), M.DiamondPlate)
-		elseif b.style == "apartment" then -- balconies up the south face, where the wall has not been cut away
-			for _, t in v.tiers do
-				if not t.plant and t.inn == 0 then
-					local c = tone(v.conc, t.y0)
-					for k = t.k0, t.k1 - 1 do
-						local base = b.f0 + k * b.fh
-						if base > 30 then Draw.box(parent, R.X0 + t.notch[1] + 3, R.Z1, R.X1 - t.notch[2] - 3, R.Z1 + 4.5, base - 1, base + 9, c, M.Concrete) end
-					end
-				end
-			end
 		end
 		roofWork(parent, b, v, G.rng(b.seed + 23))
 		signs(parent, b, v)

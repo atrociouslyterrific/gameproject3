@@ -11,7 +11,7 @@ local function req(inst)
 	if inst == sim then
 		return function(g)
 			G = g
-			for _, n in { "World", "City", "Sites", "Heights", "Npc", "Civ", "Vehicles", "Player", "Quests", "Magic", "Tutorial", "Saves" } do (require("../src/shared/Sim/" .. n) :: any)(g) end
+			for _, n in { "World", "City", "Sites", "Heights", "Npc", "Civ", "Vehicles", "Street", "Player", "Quests", "Magic", "Tutorial", "Saves" } do (require("../src/shared/Sim/" .. n) :: any)(g) end
 			return g
 		end
 	end
@@ -130,4 +130,13 @@ do -- the towers: every stack of storeys is its rectangle less the corners cut f
 		assert(#v.tiers == 0 or math.abs(v.tiers[#v.tiers].y1 - b.h) < 0.01, "the tiers stop short of the roof")
 	end
 	check(towers > 500 and megas > 100, "towers are stacked in tiers  (" .. towers .. " stepped towers, " .. megas .. " with a crown)")
+end
+
+do -- the street: tiled roofs are hips, the junctions have their signals, and the far towers stand out in the bay
+	check((Mock.count.CornerWedgePart or 0) >= 4 * 7, "tiled roofs are hipped  (" .. (Mock.count.CornerWedgePart or 0) .. " corner pieces)")
+	check(#G.street.poles > 1000 and #G.street.signals > 500 and #G.street.curbs > 1000, "poles, signals and kerb furniture are listed  (" .. #G.street.poles .. ", " .. #G.street.signals .. ", " .. #G.street.curbs .. ")")
+	local h = G.buildings[1]
+	for _, b in G.buildings do if b.hip then h = b; break end end
+	local hp = h.hip
+	check(math.abs(G.topAt((hp.x0 + hp.x1) / 2, (hp.z0 + hp.z1) / 2) - (hp.y + hp.rise)) < 0.01, "a hip roof is highest along its ridge")
 end

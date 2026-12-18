@@ -38,6 +38,7 @@ local Figures = require(script.Figures)(G)
 local Cars = require(script.CarView)(G)
 local Cam = require(script.Camera)(G)
 local Fx = require(script.Fx)(G)
+local Sky = require(script.Sky)(G)
 local Hud = require(script.Hud)(G, gui)
 local Menus = require(script.Menus)(G, gui)
 
@@ -98,7 +99,7 @@ G.endGame = function()
 end
 G.openShop = function() state = "shop"; clearInput(); Menus.shop(resume) end
 G.openInk = function() state = "ink"; clearInput(); Menus.ink(resume) end
-G.toggleView = function() Cam.first = not Cam.first end
+G.toggleView = function() Cam.toggle() end
 
 -- ---------------------------------------------------------------- keyboard and mouse
 local K = Enum.KeyCode
@@ -203,6 +204,7 @@ local function frame(dt)
 	Figures.update(live, first)
 	Cars.update(live)
 	Fx.update(live)
+	Sky.update(dt, live); G.audio.update(dt, live > 0)
 	Hud.show(state == "play" or state == "pause" or state == "dead")
 	if state ~= "loading" and state ~= "title" then Hud.update(dt) end
 	if Menus.tick then Menus.tick() end
