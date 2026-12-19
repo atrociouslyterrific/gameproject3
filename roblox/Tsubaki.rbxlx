@@ -4150,11 +4150,12 @@ function showTitle()
 	G.showMap = false; G.showLog = false
 	Menus.title(info, start)
 end
+local Respawn = require(script.Respawn)(G, gui)
 G.playerDied = function()
 	if state == "dead" then return end
 	state = "dead"; page(nil)
 	if G.sfx.lose then G.sfx.lose() end
-	Menus.dead(function() G.respawn(); crouch = false; G.camSnap(); resume() end)
+	Menus.dead(function() G.respawn(); crouch = false; G.camSnap(); resume(); Respawn.play() end)
 end
 G.endGame = function()
 	if state == "end" then return end
@@ -4176,7 +4177,7 @@ local function keyDown(code)
 	end
 	if code == K.N and G.audio and G.audio.toggleMute then G.audio.toggleMute(); return end -- sound on and off, anywhere
 	if state == "pause" and code == K.L then G.save(); showTitle(); return end -- save and quit to the title
-	if state == "dead" and (code == K.Return or code == K.KeypadEnter) then G.respawn(); crouch = false; G.camSnap(); resume(); return end
+	if state == "dead" and (code == K.Return or code == K.KeypadEnter) then G.respawn(); crouch = false; G.camSnap(); resume(); Respawn.play(); return end
 	if (state == "shop" or state == "ink") and code == K.E then resume(); return end
 	if state ~= "play" then return end
 	if code == K.M then return page(not G.showMap and "map" or nil) end
@@ -4271,6 +4272,7 @@ local function frame(dt)
 	Figures.update(live, first)
 	Cars.update(live)
 	Fx.update(live)
+	do local wide = Respawn.update(dt); if wide > 0 and workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = math.min(110, workspace.CurrentCamera.FieldOfView + wide) end end
 	SpellFx.update(live)
 	Sky.update(dt, live); G.audio.update(dt, live > 0)
 	Hud.show(state == "play" or state == "pause" or state == "dead")
@@ -4681,7 +4683,7 @@ return function(G)
 				if d:IsA("Decal") then d.Transparency = show and 0 or 1 else d.LocalTransparencyModifier = show and 0 or 1 end
 			end
 		end
-		local veil = (G.magic and G.magic.veil > 0) and 0.75 or 0 -- half-seen while the veil is on her
+		local veil = math.max((G.magic and G.magic.veil > 0) and 0.75 or 0, A.ghost or 0) -- half-seen while the veil is on her; unseen, then forming, as she comes back
 		if show and veil ~= A.veil then A.veil = veil; for _, d in parts do if not d:IsA("Decal") then d.LocalTransparencyModifier = veil end end end
 		local cf = Draw.at(p.x, p.z, p.y, p.ang) * CFrame.new(0, offset, 0)
 		if p.dead then cf = Draw.at(p.x, p.z, p.y, p.ang) * CFrame.new(0, 0.6, 0) * CFrame.Angles(-math.pi / 2, 0, 0) end -- on her back
@@ -10324,6 +10326,86 @@ end
         </Item>
         <Item class="ModuleScript" referent="53">
           <Properties>
+            <string name="Name">Respawn</string>
+            <string name="Source"><![CDATA[--!nolint
+-- Respawn: coming back after dying. The screen goes dark, then opens again on her as she forms out of camellia petals:
+-- a column of red petals and light rises where she stands, her avatar fades in through it, and the camera settles back
+-- from a wider view. About two seconds, and she can move from the first moment.
+local Draw = require(script.Parent.Draw)
+local S = Draw.S
+
+return function(G, gui)
+	local R = {}
+	local DUR = 2.2
+	local t = nil
+	local RED, PINK = Color3.new(0.86, 0.1, 0.16), Color3.new(1, 0.62, 0.7)
+
+	local shade = Instance.new("Frame")
+	shade.Name = "RespawnShade"; shade.Size = UDim2.new(1, 0, 1, 0); shade.BackgroundColor3 = Color3.new(0.02, 0, 0.01)
+	shade.BackgroundTransparency = 1; shade.BorderSizePixel = 0; shade.ZIndex = 50; shade.Visible = false; shade.Parent = gui
+	local mark = Instance.new("TextLabel")
+	mark.Size = UDim2.new(1, 0, 0, 120); mark.Position = UDim2.new(0, 0, 0.5, -60); mark.BackgroundTransparency = 1
+	mark.Text = "椿"; mark.TextColor3 = RED; mark.TextSize = 96; mark.Font = Enum.Font.SourceSansBold; mark.TextTransparency = 1; mark.ZIndex = 51; mark.Parent = shade
+
+	local at = Instance.new("Part")
+	at.Anchored = true; at.CanCollide = false; at.CanQuery = false; at.CanTouch = false; at.Transparency = 1
+	at.Size = Vector3.new(3, 0.2, 3); at.CFrame = CFrame.new(0, -500, 0); at.Parent = workspace
+	local function emitter(tex, col, life, speed, size, up, spread)
+		local e = Instance.new("ParticleEmitter")
+		e.Texture = tex; e.Color = ColorSequence.new(col); e.Enabled = false; e.Rate = 0
+		e.Lifetime = NumberRange.new(life * 0.6, life); e.Speed = NumberRange.new(speed * 0.5, speed)
+		e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, size), NumberSequenceKeypoint.new(1, size * 0.2) })
+		e.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(0.7, 0.3), NumberSequenceKeypoint.new(1, 1) })
+		e.SpreadAngle = Vector2.new(spread, spread); e.Acceleration = Vector3.new(0, up, 0); e.Drag = 1.5
+		e.Rotation = NumberRange.new(0, 360); e.RotSpeed = NumberRange.new(-200, 200); e.LightEmission = 0.7; e.LightInfluence = 0
+		e.EmissionDirection = Enum.NormalId.Top; e.Parent = at
+		return e
+	end
+	local petals = emitter("rbxasset://textures/particles/sparkles_main.dds", RED, 1.6, 9, 0.9, 5, 35)
+	local blossom = emitter("rbxasset://textures/particles/sparkles_main.dds", PINK, 1.2, 14, 0.5, -6, 180)
+	local mist = emitter("rbxasset://textures/particles/smoke_main.dds", RED, 1.4, 4, 4, 3, 60)
+	local light = Instance.new("PointLight"); light.Color = PINK; light.Range = 30; light.Brightness = 0; light.Shadows = false; light.Enabled = true; light.Parent = at
+
+	-- Call when she has just been put back on her feet.
+	function R.play()
+		t = 0
+		shade.Visible = true; shade.BackgroundTransparency = 0; mark.TextTransparency = 0
+		local p = G.player
+		at.CFrame = CFrame.new(p.x * S, (p.z or 0) * S + 0.2, p.y * S)
+		blossom:Emit(50); mist:Emit(16)
+		petals.Rate = 90; petals.Enabled = true
+		if G.avatar then G.avatar.ghost = 1 end
+		if G.sfx and G.sfx.spell then pcall(G.sfx.spell) end
+	end
+	function R.active() return t ~= nil end
+	-- Call every frame with real seconds. Returns how much wider than usual the view should be, in degrees.
+	function R.update(dt)
+		if not t then return 0 end
+		t += dt
+		local u = math.clamp(t / DUR, 0, 1)
+		local p = G.player
+		at.CFrame = CFrame.new(p.x * S, (p.z or 0) * S + 0.2, p.y * S)
+		local open = math.clamp((t - 0.25) / 0.9, 0, 1) -- the dark lifting
+		shade.BackgroundTransparency = open * open * (3 - 2 * open)
+		mark.TextTransparency = math.clamp(t / 0.7, 0, 1)
+		if G.avatar then G.avatar.ghost = 1 - math.clamp((t - 0.3) / 1.1, 0, 1) end -- she forms out of the petals
+		light.Brightness = 5 * math.sin(math.pi * math.min(1, u * 1.15)) ^ 0.7
+		if t > 1.3 then petals.Enabled = false end
+		if u >= 1 then
+			t = nil; shade.Visible = false; light.Brightness = 0; petals.Enabled = false
+			if G.avatar then G.avatar.ghost = 0 end
+			return 0
+		end
+		local e = 1 - u
+		return 22 * e * e * e
+	end
+	return R
+end
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="54">
+          <Properties>
             <string name="Name">Rig</string>
             <string name="Source"><![CDATA[--!nolint
 -- Rig: what a person is made of, and how one is stood up. The web game draws skinned bodies from animation clips; here a
@@ -10763,7 +10845,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="54">
+        <Item class="ModuleScript" referent="55">
           <Properties>
             <string name="Name">Sky</string>
             <string name="Source"><![CDATA[--!nolint
@@ -10885,7 +10967,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="55">
+        <Item class="ModuleScript" referent="56">
           <Properties>
             <string name="Name">Skyline</string>
             <string name="Source"><![CDATA[--!nolint
@@ -11169,7 +11251,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="56">
+        <Item class="ModuleScript" referent="57">
           <Properties>
             <string name="Name">SpellFx</string>
             <string name="Source"><![CDATA[--!nolint
@@ -11285,7 +11367,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="57">
+        <Item class="ModuleScript" referent="58">
           <Properties>
             <string name="Name">Traffic</string>
             <string name="Source"><![CDATA[--!nolint
@@ -11472,7 +11554,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="58">
+        <Item class="ModuleScript" referent="59">
           <Properties>
             <string name="Name">Ui</string>
             <string name="Source"><![CDATA[--!nolint
@@ -11685,7 +11767,7 @@ return Ui
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="59">
+        <Item class="ModuleScript" referent="60">
           <Properties>
             <string name="Name">Viewmodel</string>
             <string name="Source"><![CDATA[--!nolint
@@ -11887,7 +11969,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="60">
+        <Item class="ModuleScript" referent="61">
           <Properties>
             <string name="Name">Weapons</string>
             <string name="Source"><![CDATA[--!nolint

@@ -81,7 +81,7 @@ return function(G)
 				if d:IsA("Decal") then d.Transparency = show and 0 or 1 else d.LocalTransparencyModifier = show and 0 or 1 end
 			end
 		end
-		local veil = (G.magic and G.magic.veil > 0) and 0.75 or 0 -- half-seen while the veil is on her
+		local veil = math.max((G.magic and G.magic.veil > 0) and 0.75 or 0, A.ghost or 0) -- half-seen while the veil is on her; unseen, then forming, as she comes back
 		if show and veil ~= A.veil then A.veil = veil; for _, d in parts do if not d:IsA("Decal") then d.LocalTransparencyModifier = veil end end end
 		local cf = Draw.at(p.x, p.z, p.y, p.ang) * CFrame.new(0, offset, 0)
 		if p.dead then cf = Draw.at(p.x, p.z, p.y, p.ang) * CFrame.new(0, 0.6, 0) * CFrame.Angles(-math.pi / 2, 0, 0) end -- on her back

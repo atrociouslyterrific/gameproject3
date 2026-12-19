@@ -89,11 +89,12 @@ function showTitle()
 	G.showMap = false; G.showLog = false
 	Menus.title(info, start)
 end
+local Respawn = require(script.Respawn)(G, gui)
 G.playerDied = function()
 	if state == "dead" then return end
 	state = "dead"; page(nil)
 	if G.sfx.lose then G.sfx.lose() end
-	Menus.dead(function() G.respawn(); crouch = false; G.camSnap(); resume() end)
+	Menus.dead(function() G.respawn(); crouch = false; G.camSnap(); resume(); Respawn.play() end)
 end
 G.endGame = function()
 	if state == "end" then return end
@@ -115,7 +116,7 @@ local function keyDown(code)
 	end
 	if code == K.N and G.audio and G.audio.toggleMute then G.audio.toggleMute(); return end -- sound on and off, anywhere
 	if state == "pause" and code == K.L then G.save(); showTitle(); return end -- save and quit to the title
-	if state == "dead" and (code == K.Return or code == K.KeypadEnter) then G.respawn(); crouch = false; G.camSnap(); resume(); return end
+	if state == "dead" and (code == K.Return or code == K.KeypadEnter) then G.respawn(); crouch = false; G.camSnap(); resume(); Respawn.play(); return end
 	if (state == "shop" or state == "ink") and code == K.E then resume(); return end
 	if state ~= "play" then return end
 	if code == K.M then return page(not G.showMap and "map" or nil) end
@@ -210,6 +211,7 @@ local function frame(dt)
 	Figures.update(live, first)
 	Cars.update(live)
 	Fx.update(live)
+	do local wide = Respawn.update(dt); if wide > 0 and workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = math.min(110, workspace.CurrentCamera.FieldOfView + wide) end end
 	SpellFx.update(live)
 	Sky.update(dt, live); G.audio.update(dt, live > 0)
 	Hud.show(state == "play" or state == "pause" or state == "dead")
