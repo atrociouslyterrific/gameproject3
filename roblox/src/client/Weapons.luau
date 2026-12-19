@@ -7,6 +7,8 @@
 -- the pump. `s` stretches a kit sideways: what is held up in front of the eye is drawn that way (see Viewmodel).
 local Draw = require(script.Parent.Draw)
 local hex = Draw.hex
+local GunMesh = require(script.Parent.GunMesh)
+GunMesh.start()
 local M = Enum.Material
 
 local W = {}
@@ -56,7 +58,10 @@ local function stretch(kit, s)
 	local us = u * s
 	for _, r in kit.recs do
 		local p = r.p
-		if r.kind == "box" then
+		if r.kind == "mesh" then
+			p.Size = Vector3.new(r.size.X * us, r.size.Y * us, r.size.Z * u)
+			r.cf = CFrame.new(r.centre.X * us, r.centre.Y * us, r.centre.Z * u)
+		elseif r.kind == "box" then
 			p.Size = Vector3.new(2 * r.lc * us, 2 * r.lb * us, 2 * r.la * u)
 			r.cf = CFrame.new(r.c * us, r.b * us, -r.a * u)
 		elseif r.kind == "orb" then
@@ -229,8 +234,19 @@ function W.gun(id, sil, fine, fp, unit)
 	kit.id = id; kit.sil = sil
 	local mz = W.muzzles[id]
 	kit.muzzle = { sil and mz[2] or mz[1], mz[3], 0 }
+	local sculpted = fine and GunMesh.ready[id]
+	if sculpted then -- the original's own model (see GunMesh); its parts are the groups that move
+		for _, m in sculpted do
+			if m.name ~= "sil" or sil then
+				local p = m.template:Clone(); p.Parent = kit.model
+				local grp = (m.name == "slide" or m.name == "mag" or m.name == "pump") and m.name or nil
+				kit.recs[#kit.recs + 1] = { kind = "mesh", p = p, grp = grp, size = m.size, centre = m.centre }
+				if grp then kit.groups[grp] = true end
+			end
+		end
+	end
 	if fine then
-		gunFine(B, id, sil, fp)
+		if not sculpted then gunFine(B, id, sil, fp) end
 		local ap, sg = ammoPanel[id], W.sights[id]
 		B.col(CYBER_C, 2); kit.ammo = B.part(ap[1] - 0.005, ap[2], 0.012, 0.05, 0.17).p   -- how full the magazine is, read from behind
 		B.col(CYBER_R, 2); kit.dot = B.orb(sg[1], sg[2], 0, id == "rifle" and 0.03 or 0.035).p -- the dot in the sight
