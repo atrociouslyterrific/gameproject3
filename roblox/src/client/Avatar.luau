@@ -12,6 +12,15 @@ return function(G)
 	local A = { active = false }
 	local char, hum, root, tracks, parts, offset = nil, nil, nil, {}, {}, 3
 	local shown, playing, lx, ly, lz = true, nil, nil, nil, nil
+	local hand, handDrop = nil, 0
+	A.folder = Instance.new("Folder"); A.folder.Name = "AvatarKit"; A.folder.Parent = workspace
+	-- Where a weapon is held: at her right hand, pointing the way she faces (tilt: how far the point is lifted).
+	function A.grip(tilt)
+		local p = G.player
+		local dir = Vector3.new(math.cos(p.ang), tilt or 0, math.sin(p.ang))
+		local at = (hand and hand.Parent) and (hand.CFrame * CFrame.new(0, -handDrop, 0)).Position or (root.Position + dir * 1.2)
+		return CFrame.lookAt(at, at + dir)
+	end
 
 	local function adopt(c)
 		local h, r = c:FindFirstChildOfClass("Humanoid"), c:FindFirstChild("HumanoidRootPart")
@@ -32,7 +41,14 @@ return function(G)
 			script0.Enabled = false
 			for _, t in animator:GetPlayingAnimationTracks() do t:Stop(0) end
 		end
-		offset = (h.RigType == Enum.HumanoidRigType.R6) and 3 or (h.HipHeight + r.Size.Y / 2)
+		-- as tall as the people of the city, who are drawn bigger than a Roblox character
+		pcall(function()
+			local tall = c:GetExtentsSize().Y
+			if tall > 1 then c:ScaleTo(math.clamp(29.3 * (G.HS or 1) * S / tall, 0.5, 3)) end
+		end)
+		hand = c:FindFirstChild("RightHand") or c:FindFirstChild("Right Arm")
+		handDrop = (hand and hand.Name == "Right Arm") and hand.Size.Y / 2 or 0
+		offset = (h.RigType == Enum.HumanoidRigType.R6) and 3 * (r.Size.Y / 2) or (h.HipHeight + r.Size.Y / 2)
 		for _, d in c:GetDescendants() do
 			if d:IsA("BasePart") then d.CanCollide = false; d.CanQuery = false; d.CanTouch = false; parts[#parts + 1] = d
 			elseif d:IsA("Decal") then parts[#parts + 1] = d end

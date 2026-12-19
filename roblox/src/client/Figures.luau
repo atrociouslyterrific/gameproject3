@@ -459,7 +459,9 @@ return function(G)
 		return col, glow
 	end
 	View.inkGlow = inkGlow
+	local avHold = {} -- the weapons held by the player's avatar (see Avatar)
 	local function drawPlayer(p, dt, firstPerson)
+		if avHold.kits and (p.car or firstPerson or not (G.avatar and G.avatar.active)) then for _, k in avHold.kits do Weapons.hide(k) end end
 		if p.car then
 			local f = figs[p]
 			if f then release(p, f) end
@@ -472,6 +474,18 @@ return function(G)
 			if f then release(p, f) end
 			trailHide(); VM.hide()
 			G.muzzle = { p.x + cos(p.ang) * 5, p.z + 16, p.y + sin(p.ang) * 5 }
+			-- what she has drawn, in the avatar's hand
+			local wid = nil
+			if not (p.drag or p.climb or p.swim or not p.armed or p.dead) then wid = p.cur end
+			avHold.u = HS * S
+			if wid then
+				local melee = G.WEAPONS[wid].melee == true
+				local kit = playerKit(avHold, wid, not melee and p.sil[wid] == true)
+				local cf = G.avatar.grip(melee and 0.55 or 0)
+				Weapons.place(kit, G.avatar.folder, cf, 1)
+				Weapons.fade(kit, G.magic.veil > 0 and 0.75 or 0)
+				if not melee then local m = Weapons.point(kit, cf, kit.muzzle[1], kit.muzzle[2], 0); G.muzzle = { m.X / S, m.Y / S, m.Z / S } end
+			elseif avHold.kits then for _, k in avHold.kits do Weapons.hide(k) end end
 			return
 		end
 		local fit = Rig.fit(p, "player")
