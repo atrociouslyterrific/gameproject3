@@ -44,7 +44,7 @@ return function(G)
 		-- as tall as the people of the city, who are drawn bigger than a Roblox character
 		pcall(function()
 			local tall = c:GetExtentsSize().Y
-			if tall > 1 then c:ScaleTo(math.clamp(29.3 * (G.HS or 1) * S / tall, 0.5, 3)) end
+			if tall > 1 then c:ScaleTo(math.clamp(c:GetScale() * 29.3 * (G.HS or 1) * S / tall, 0.5, 4)) end
 		end)
 		hand = c:FindFirstChild("RightHand") or c:FindFirstChild("Right Arm")
 		handDrop = (hand and hand.Name == "Right Arm") and hand.Size.Y / 2 or 0

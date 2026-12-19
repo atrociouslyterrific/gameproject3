@@ -5,6 +5,7 @@
 -- own eyes. Figures are pooled: only people near the player have one, and those a long way off are drawn with eight parts.
 local Draw = require(script.Parent.Draw)
 local Weapons = require(script.Parent.Weapons)
+local PeopleMod = require(script.Parent.People)
 local S, hex = Draw.S, Draw.hex
 local M = Enum.Material
 local PI, TAU = math.pi, math.pi * 2
@@ -15,6 +16,7 @@ return function(G)
 	local VM = require(script.Parent.Viewmodel)(G, Rig)
 	local HS = G.HS
 	local folder = Instance.new("Folder"); folder.Name = "People"; folder.Parent = workspace
+	local People = PeopleMod(G); People.start()
 	local RANGE = 1100 -- (units) how far off people are drawn
 	local NEAR, NEAR_OUT = 420, 470 -- inside this they are drawn in full
 	local function ease(u) return u * u * (3 - 2 * u) end
@@ -28,6 +30,7 @@ return function(G)
 	end
 	local function release(n, f)
 		figs[n] = nil
+		if f.av then f.av = nil; f.fade = nil end
 		f.model.Parent = nil; f.bb.Enabled = false; f.torch.Enabled = false
 		if f.hl then f.hl.Enabled = false end
 		pool[#pool + 1] = f
@@ -675,8 +678,23 @@ return function(G)
 		local d = (x - ex) * (x - ex) + (y - ey) * (y - ey)
 		return d < ((f and f.lod == 0) and NEAR_OUT * NEAR_OUT or NEAR * NEAR) and 0 or 1
 	end
+	-- Near to, a person is a blocky Roblox character (People) and the block body worked out above is hidden under it.
+	local function overlay(e, kind, lod, dead, dt)
+		local f = figs[e]
+		if not f then return end
+		if lod == 0 and People.ready() then
+			f.av = true; f.fade = nil; Rig.fade(f, 1)
+			local armed = (kind == "guard" or kind == "cop") and not dead
+			local raise = armed and (e.state == "alert" and 1.45 or (e.state == "investigate" or e.state == "search") and 0.75) or 0
+			local grip = People.draw(e, Rig.fit(e, kind), dead, dt, raise)
+			if f.gun and f.gun.shown then
+				if raise > 0 then Weapons.place(f.gun, f.model, grip, 1) else Weapons.hide(f.gun) end
+			end
+		elseif f.av then f.av = nil; f.fade = nil; Rig.fade(f, 0) end
+	end
 	function View.update(dt, firstPerson)
 		stamp += 1
+		People.begin()
 		local p = G.player
 		local focus = G.focusT > 0
 		local eye = G.cam and G.cam.eye
@@ -685,20 +703,26 @@ return function(G)
 			if math.abs(n.x - p.x) < RANGE and math.abs(n.y - p.y) < RANGE and not n.gone then
 				local lod = lodOf(figs[n], n.x, n.y, ex, ey)
 				if n.dead then corpse(n, n.kind, lod) else drawNpc(n, dt, focus, lod) end
+				overlay(n, n.kind, lod, n.dead == true, dt)
 			end
 		end
 		for _, b in G.bodies do
 			if not b.gone and math.abs(b.x - p.x) < RANGE and math.abs(b.y - p.y) < RANGE then
 				local f = figs[b]
-				if not f or f.stamp ~= stamp then corpse(b, b.kind or "guard", lodOf(f, b.x, b.y, ex, ey)) end
+				if not f or f.stamp ~= stamp then
+					local lod = lodOf(f, b.x, b.y, ex, ey)
+					corpse(b, b.kind or "guard", lod); overlay(b, b.kind or "guard", lod, true, dt)
+				end
 			end
 		end
+		People.finish()
 		drawPlayer(p, dt, firstPerson == true and not p.dead)
 		for n, f in figs do
 			if f.stamp ~= stamp then release(n, f) end
 		end
 	end
 	function View.clear()
+		People.clear()
 		for n, f in figs do release(n, f) end
 	end
 	return View
