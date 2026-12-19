@@ -18,7 +18,7 @@
       }
     },
     "Players": {
-      "$properties": { "CharacterAutoLoads": false }
+      "$properties": { "CharacterAutoLoads": true }
     },
     "Lighting": {
       "$properties": {

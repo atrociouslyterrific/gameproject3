@@ -10,6 +10,19 @@ local folder = ReplicatedStorage:WaitForChild("Tsubaki")
 local loadFn = Instance.new("RemoteFunction"); loadFn.Name = "Load"; loadFn.Parent = folder
 local saveEv = Instance.new("RemoteEvent"); saveEv.Name = "Save"; saveEv.Parent = folder
 
+-- The player's avatar plays Tsubaki. Nothing in the world collides, so it is anchored the moment it appears and the
+-- client stands it where the simulation has her (src/client/Avatar.luau).
+local function hold(character)
+	local root = character:WaitForChild("HumanoidRootPart", 10)
+	if root then root.Anchored = true end
+end
+local function watch(player)
+	player.CharacterAdded:Connect(hold)
+	if player.Character then hold(player.Character) end
+end
+Players.PlayerAdded:Connect(watch)
+for _, pl in Players:GetPlayers() do watch(pl) end
+
 local store = nil
 do
 	local ok, res = pcall(function() return DataStoreService:GetDataStore("TsubakiSaves_v1") end)

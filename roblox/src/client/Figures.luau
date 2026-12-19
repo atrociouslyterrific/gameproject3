@@ -467,6 +467,13 @@ return function(G)
 			G.muzzle = nil
 			return
 		end
+		if G.avatar and G.avatar.active and not firstPerson then -- her own Roblox avatar stands in for her (see Avatar)
+			local f = figs[p]
+			if f then release(p, f) end
+			trailHide(); VM.hide()
+			G.muzzle = { p.x + cos(p.ang) * 5, p.z + 16, p.y + sin(p.ang) * 5 }
+			return
+		end
 		local fit = Rig.fit(p, "player")
 		local f = get(p, fit)
 		Rig.setLod(f, 0)

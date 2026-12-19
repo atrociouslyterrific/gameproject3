@@ -24,7 +24,7 @@
   <Item class="Players" referent="1">
     <Properties>
       <string name="Name">Players</string>
-      <bool name="CharacterAutoLoads">false</bool>
+      <bool name="CharacterAutoLoads">true</bool>
     </Properties>
   </Item>
   <Item class="ReplicatedStorage" referent="2">
@@ -3965,6 +3965,19 @@ local folder = ReplicatedStorage:WaitForChild("Tsubaki")
 local loadFn = Instance.new("RemoteFunction"); loadFn.Name = "Load"; loadFn.Parent = folder
 local saveEv = Instance.new("RemoteEvent"); saveEv.Name = "Save"; saveEv.Parent = folder
 
+-- The player's avatar plays Tsubaki. Nothing in the world collides, so it is anchored the moment it appears and the
+-- client stands it where the simulation has her (src/client/Avatar.luau).
+local function hold(character)
+	local root = character:WaitForChild("HumanoidRootPart", 10)
+	if root then root.Anchored = true end
+end
+local function watch(player)
+	player.CharacterAdded:Connect(hold)
+	if player.Character then hold(player.Character) end
+end
+Players.PlayerAdded:Connect(watch)
+for _, pl in Players:GetPlayers() do watch(pl) end
+
 local store = nil
 do
 	local ok, res = pcall(function() return DataStoreService:GetDataStore("TsubakiSaves_v1") end)
@@ -4082,7 +4095,9 @@ Lighting.FogColor = Color3.fromRGB(14, 17, 30); Lighting.FogStart = 250; Lightin
 local G = require(folder:WaitForChild("Sim"))({})
 require(script.Audio)(G)
 local City = require(script.CityView)(G)
+local Avatar = require(script.Avatar)(G)
 local Figures = require(script.Figures)(G)
+local SpellFx = require(script.SpellFx)(G)
 local Cars = require(script.CarView)(G)
 local Cam = require(script.Camera)(G)
 local Fx = require(script.Fx)(G)
@@ -4252,9 +4267,11 @@ local function frame(dt)
 	local live = (playing or state == "dead") and dt or 0
 	local first = Cam.update(dt)
 	City.update(p.x, p.y, p.z, 1)
+	Avatar.update(live, first == true)
 	Figures.update(live, first)
 	Cars.update(live)
 	Fx.update(live)
+	SpellFx.update(live)
 	Sky.update(dt, live); G.audio.update(dt, live > 0)
 	Hud.show(state == "play" or state == "pause" or state == "dead")
 	if state ~= "loading" and state ~= "title" then Hud.update(dt) end
@@ -4579,6 +4596,99 @@ end
           </Properties>
         </Item>
         <Item class="ModuleScript" referent="25">
+          <Properties>
+            <string name="Name">Avatar</string>
+            <string name="Source"><![CDATA[--!nolint
+-- Avatar: Tsubaki is played by the player's own Roblox avatar. The server loads the character and anchors it; here it is
+-- stood where the simulation has her every frame, turned the way she faces, and its own walk, run, jump and climb
+-- animations are played to match what she is doing. Nothing about it collides: the simulation does that. In first
+-- person, or in a car, it is hidden (Figures draws her hands then). If no character ever loads, Figures draws her as before.
+local Draw = require(script.Parent.Draw)
+local S = Draw.S
+
+return function(G)
+	local Players = game:GetService("Players")
+	local me = Players.LocalPlayer
+	local A = { active = false }
+	local char, hum, root, tracks, parts, offset = nil, nil, nil, {}, {}, 3
+	local shown, playing, lx, ly, lz = true, nil, nil, nil, nil
+
+	local function adopt(c)
+		local h, r = c:FindFirstChildOfClass("Humanoid"), c:FindFirstChild("HumanoidRootPart")
+		if not h or not r then return end
+		char, hum, root, tracks, parts, playing, shown = c, h, r, {}, {}, nil, true
+		r.Anchored = true
+		h.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		h.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+		local animator = h:FindFirstChildOfClass("Animator")
+		if not animator then animator = Instance.new("Animator"); animator.Parent = h end
+		local script0 = c:FindFirstChild("Animate")
+		if script0 then -- its own animation script would play to the Humanoid's state, which never changes: play them by hand instead
+			for _, name in { "idle", "walk", "run", "jump", "fall", "climb" } do
+				local f = script0:FindFirstChild(name)
+				local a = f and f:FindFirstChildOfClass("Animation")
+				if a then local ok, t = pcall(function() return animator:LoadAnimation(a) end); if ok and t then tracks[name] = t end end
+			end
+			script0.Enabled = false
+			for _, t in animator:GetPlayingAnimationTracks() do t:Stop(0) end
+		end
+		offset = (h.RigType == Enum.HumanoidRigType.R6) and 3 or (h.HipHeight + r.Size.Y / 2)
+		for _, d in c:GetDescendants() do
+			if d:IsA("BasePart") then d.CanCollide = false; d.CanQuery = false; d.CanTouch = false; parts[#parts + 1] = d
+			elseif d:IsA("Decal") then parts[#parts + 1] = d end
+		end
+		A.active = true
+	end
+	local function play(name, speed)
+		local t = tracks[name] or tracks.idle
+		if not t then return end
+		if playing ~= t then
+			if playing then playing:Stop(0.15) end
+			playing = t; t:Play(0.15)
+		end
+		t:AdjustSpeed(speed or 1)
+	end
+
+	-- Call every frame. firstPerson: she is seen through her own eyes, so the avatar is hidden.
+	function A.update(dt, firstPerson)
+		if not char or not char.Parent then
+			A.active = false; char = nil
+			local ok, c = pcall(function() return me.Character end)
+			if ok and c and c.Parent then pcall(adopt, c) end
+			if not char then return end
+		end
+		local p = G.player
+		local show = not firstPerson and not p.car
+		if show ~= shown or not show then -- (kept hidden every frame: the engine's own scripts may show it again)
+			shown = show
+			for _, d in parts do
+				if d:IsA("Decal") then d.Transparency = show and 0 or 1 else d.LocalTransparencyModifier = show and 0 or 1 end
+			end
+		end
+		local veil = (G.magic and G.magic.veil > 0) and 0.75 or 0 -- half-seen while the veil is on her
+		if show and veil ~= A.veil then A.veil = veil; for _, d in parts do if not d:IsA("Decal") then d.LocalTransparencyModifier = veil end end end
+		local cf = Draw.at(p.x, p.z, p.y, p.ang) * CFrame.new(0, offset, 0)
+		if p.dead then cf = Draw.at(p.x, p.z, p.y, p.ang) * CFrame.new(0, 0.6, 0) * CFrame.Angles(-math.pi / 2, 0, 0) end -- on her back
+		char:PivotTo(cf)
+		-- what she is doing, from how she has moved since the last frame
+		local v, vz = 0, 0
+		if lx and dt > 0 then v = math.sqrt((p.x - lx) ^ 2 + (p.y - ly) ^ 2) * S / dt; vz = (p.z - lz) * S / dt end
+		lx, ly, lz = p.x, p.y, p.z
+		if dt <= 0 or p.dead then play("idle", p.dead and 0 or 1)
+		elseif p.climbing or (math.abs(vz) > 2 and v < 1.5 and vz > 0) then play("climb", 1)
+		elseif vz > 6 then play("jump", 1)
+		elseif vz < -8 then play("fall", 1)
+		elseif v > 11 then play("run", math.clamp(v / 16, 0.6, 1.8))
+		elseif v > 0.6 then play(tracks.walk and "walk" or "run", math.clamp(v / 8, 0.5, 1.6))
+		else play("idle", 1) end
+	end
+	G.avatar = A
+	return A
+end
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="26">
           <Properties>
             <string name="Name">Buildings</string>
             <string name="Source"><![CDATA[--!nolint
@@ -5067,7 +5177,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="26">
+        <Item class="ModuleScript" referent="27">
           <Properties>
             <string name="Name">Camera</string>
             <string name="Source"><![CDATA[--!nolint
@@ -5245,7 +5355,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="27">
+        <Item class="ModuleScript" referent="28">
           <Properties>
             <string name="Name">CarView</string>
             <string name="Source"><![CDATA[--!nolint
@@ -5764,7 +5874,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="28">
+        <Item class="ModuleScript" referent="29">
           <Properties>
             <string name="Name">CityView</string>
             <string name="Source"><![CDATA[--!nolint
@@ -6051,7 +6161,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="29">
+        <Item class="ModuleScript" referent="30">
           <Properties>
             <string name="Name">Draw</string>
             <string name="Source"><![CDATA[--!nolint
@@ -6193,7 +6303,7 @@ return Draw
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="30">
+        <Item class="ModuleScript" referent="31">
           <Properties>
             <string name="Name">Figures</string>
             <string name="Source"><![CDATA[--!nolint
@@ -6665,6 +6775,13 @@ return function(G)
 			G.muzzle = nil
 			return
 		end
+		if G.avatar and G.avatar.active and not firstPerson then -- her own Roblox avatar stands in for her (see Avatar)
+			local f = figs[p]
+			if f then release(p, f) end
+			trailHide(); VM.hide()
+			G.muzzle = { p.x + cos(p.ang) * 5, p.z + 16, p.y + sin(p.ang) * 5 }
+			return
+		end
 		local fit = Rig.fit(p, "player")
 		local f = get(p, fit)
 		Rig.setLod(f, 0)
@@ -6883,7 +7000,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="31">
+        <Item class="ModuleScript" referent="32">
           <Properties>
             <string name="Name">Furniture</string>
             <string name="Source"><![CDATA[--!nolint
@@ -7211,7 +7328,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="32">
+        <Item class="ModuleScript" referent="33">
           <Properties>
             <string name="Name">Fx</string>
             <string name="Source"><![CDATA[--!nolint
@@ -8021,7 +8138,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="33">
+        <Item class="ModuleScript" referent="34">
           <Properties>
             <string name="Name">Holograms</string>
             <string name="Source"><![CDATA[--!nolint
@@ -8286,7 +8403,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="34">
+        <Item class="ModuleScript" referent="35">
           <Properties>
             <string name="Name">Hud</string>
             <string name="Source"><![CDATA[--!nolint
@@ -8922,7 +9039,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="35">
+        <Item class="ModuleScript" referent="36">
           <Properties>
             <string name="Name">MapView</string>
             <string name="Source"><![CDATA[--!nolint
@@ -9101,7 +9218,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="36">
+        <Item class="ModuleScript" referent="37">
           <Properties>
             <string name="Name">Menus</string>
             <string name="Source"><![CDATA[--!nolint
@@ -9378,7 +9495,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="37">
+        <Item class="ModuleScript" referent="38">
           <Properties>
             <string name="Name">Relief</string>
             <string name="Source"><![CDATA[--!nolint
@@ -9955,7 +10072,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="38">
+        <Item class="ModuleScript" referent="39">
           <Properties>
             <string name="Name">Rig</string>
             <string name="Source"><![CDATA[--!nolint
@@ -10396,7 +10513,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="39">
+        <Item class="ModuleScript" referent="40">
           <Properties>
             <string name="Name">Sky</string>
             <string name="Source"><![CDATA[--!nolint
@@ -10518,7 +10635,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="40">
+        <Item class="ModuleScript" referent="41">
           <Properties>
             <string name="Name">Skyline</string>
             <string name="Source"><![CDATA[--!nolint
@@ -10802,7 +10919,123 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="41">
+        <Item class="ModuleScript" referent="42">
+          <Properties>
+            <string name="Name">SpellFx</string>
+            <string name="Source"><![CDATA[--!nolint
+-- SpellFx: the soft half of the spells. Fx draws their rings, filaments and orbs as parts; this lays Roblox particles and
+-- light over them — sparks where a spell lands, feathers and motes round her while a charm holds, smoke for the veil, a
+-- real jet of flame, and foxfire that burns. It uses only the particle textures that ship with the Roblox client.
+local Draw = require(script.Parent.Draw)
+local S = Draw.S
+
+return function(G)
+	local SPARK, FLAME, SMOKE = "rbxasset://textures/particles/sparkles_main.dds", "rbxasset://textures/particles/fire_main.dds", "rbxasset://textures/particles/smoke_main.dds"
+	local folder = Instance.new("Folder"); folder.Name = "SpellFx"; folder.Parent = workspace
+	local function anchor()
+		local p = Instance.new("Part")
+		p.Anchored = true; p.CanCollide = false; p.CanQuery = false; p.CanTouch = false; p.CastShadow = false
+		p.Transparency = 1; p.Size = Vector3.new(1, 1, 1); p.CFrame = CFrame.new(0, -500, 0); p.Parent = folder
+		return p
+	end
+	local function fade(a, b) return NumberSequence.new({ NumberSequenceKeypoint.new(0, a), NumberSequenceKeypoint.new(0.7, (a + b) / 2), NumberSequenceKeypoint.new(1, b) }) end
+	-- o: texture, rate, life {lo, hi}, speed {lo, hi}, size {from, to}, spread, accel (up), drag, glow, alpha
+	local function emitter(parent, col, o)
+		local e = Instance.new("ParticleEmitter")
+		e.Texture = o.tex; e.Color = ColorSequence.new(col); e.Rate = o.rate or 0; e.Enabled = false
+		e.Lifetime = NumberRange.new(o.life[1], o.life[2]); e.Speed = NumberRange.new(o.speed[1], o.speed[2])
+		e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, o.size[1]), NumberSequenceKeypoint.new(1, o.size[2]) })
+		e.Transparency = fade(o.alpha or 0.1, 1)
+		e.SpreadAngle = Vector2.new(o.spread or 180, o.spread or 180)
+		e.Acceleration = Vector3.new(0, o.up or 0, 0); e.Drag = o.drag or 0
+		e.LightEmission = o.glow or 1; e.LightInfluence = 0; e.RotSpeed = NumberRange.new(-90, 90); e.Rotation = NumberRange.new(0, 360)
+		e.Parent = parent
+		return e
+	end
+	local function lamp(parent, col, range)
+		local l = Instance.new("PointLight"); l.Color = col; l.Range = range; l.Brightness = 0; l.Shadows = false; l.Enabled = true; l.Parent = parent
+		return l
+	end
+	local WHITE = Color3.new(1, 1, 1)
+	local function tint(key, fallback)
+		local t = G.TATTOO and G.TATTOO[key]
+		return (t and t.col) and Draw.arr(t.col) or fallback
+	end
+
+	-- what stays with her while a charm holds
+	local aura = anchor()
+	local feather = emitter(aura, tint("tsuru", Color3.new(0.8, 0.9, 1)), { tex = SPARK, rate = 26, life = { 0.7, 1.3 }, speed = { 1, 3 }, size = { 0.9, 0.1 }, up = -3, drag = 1 })
+	local mend = emitter(aura, tint("koi", Color3.new(0.4, 1, 0.6)), { tex = SPARK, rate = 30, life = { 0.8, 1.4 }, speed = { 0.5, 1.5 }, size = { 0.5, 0.05 }, up = 7, spread = 60 })
+	local veil = emitter(aura, Color3.new(0.1, 0.08, 0.16), { tex = SMOKE, rate = 34, life = { 0.9, 1.6 }, speed = { 0.3, 1.2 }, size = { 2.2, 4.5 }, up = 1.5, glow = 0, alpha = 0.45 })
+	local auraLight = lamp(aura, WHITE, 14)
+	-- the dragon's breath: a jet out of the way she faces, and the smoke off it
+	local jet = anchor()
+	local flame = emitter(jet, Color3.new(1, 0.55, 0.15), { tex = FLAME, rate = 130, life = { 0.35, 0.6 }, speed = { 34, 48 }, size = { 1.4, 5.5 }, spread = 13, drag = 1.2 })
+	local core = emitter(jet, Color3.new(1, 0.9, 0.6), { tex = FLAME, rate = 60, life = { 0.2, 0.35 }, speed = { 36, 46 }, size = { 0.8, 2.4 }, spread = 7 })
+	local soot = emitter(jet, Color3.new(0.12, 0.1, 0.1), { tex = SMOKE, rate = 22, life = { 0.9, 1.5 }, speed = { 16, 24 }, size = { 2, 7 }, spread = 16, up = 6, glow = 0, alpha = 0.6, drag = 1.5 })
+	for _, e in { flame, core, soot } do e.EmissionDirection = Enum.NormalId.Front end
+	local jetLight = lamp(jet, Color3.new(1, 0.5, 0.15), 34)
+	-- foxfire
+	local fox = anchor()
+	local foxFlame = emitter(fox, tint("kitsune", Color3.new(1, 0.5, 0.2)), { tex = FLAME, rate = 55, life = { 0.4, 0.8 }, speed = { 1, 3 }, size = { 1.6, 0.2 }, up = 9, spread = 30 })
+	local foxSpark = emitter(fox, Color3.new(0.5, 0.7, 1), { tex = SPARK, rate = 12, life = { 0.5, 1 }, speed = { 1, 4 }, size = { 0.4, 0.05 }, up = -4 })
+
+	-- where a spell lands: a pool of bursts
+	local pool, nextOne = {}, 1
+	for i = 1, 8 do
+		local a = anchor()
+		pool[i] = { part = a, spark = emitter(a, WHITE, { tex = SPARK, life = { 0.4, 0.9 }, speed = { 6, 18 }, size = { 1.1, 0.1 }, up = -6, drag = 2 }),
+			puff = emitter(a, WHITE, { tex = SMOKE, life = { 0.6, 1.2 }, speed = { 2, 7 }, size = { 2, 6 }, up = 2, glow = 0.6, alpha = 0.55, drag = 2 }), light = lamp(a, WHITE, 28), t = 0 }
+	end
+	local function burst(x, h, y, col, n, big)
+		local b = pool[nextOne]; nextOne = nextOne % #pool + 1
+		b.part.CFrame = CFrame.new(x * S, h * S, y * S)
+		b.spark.Color = ColorSequence.new(col); b.puff.Color = ColorSequence.new(col)
+		b.spark:Emit(n); b.puff:Emit(big and 14 or 5)
+		b.light.Color = col; b.light.Range = big and 60 or 28; b.light.Brightness = big and 6 or 3.5; b.t = 0.7
+	end
+	local seen = setmetatable({}, { __mode = "k" })
+	local COUNT = { glyph = 26, bolt = 18, dash = 22, arc = 14, gale = 40, burst = 90 }
+
+	local F = {}
+	function F.update(dt)
+		local Mg, p = G.magic, G.player
+		if not Mg or not p then return end
+		local live = dt > 0 and not p.dead
+		aura.CFrame = CFrame.new(p.x * S, ((p.z or 0) + 13) * S, p.y * S)
+		feather.Enabled = live and Mg.feather > 0; mend.Enabled = live and Mg.mend > 0; veil.Enabled = live and Mg.veil > 0
+		local glow = feather.Enabled and tint("tsuru", Color3.new(0.8, 0.9, 1)) or mend.Enabled and tint("koi", Color3.new(0.4, 1, 0.6)) or nil
+		if glow then auraLight.Color = glow; auraLight.Brightness = 1.6 else auraLight.Brightness = 0 end
+		local burning = live and Mg.fire > 0
+		if burning then jet.CFrame = Draw.at(p.x, (p.z or 0) + 17, p.y, p.ang) * CFrame.new(0, 0, -1.5) end
+		flame.Enabled = burning; core.Enabled = burning; soot.Enabled = burning
+		jetLight.Brightness = burning and 4 + math.sin(G.time * 31) or 0
+		local w = dt > 0 and Mg.wisp or nil
+		if w then fox.CFrame = CFrame.new(w.x * S, (26 + math.sin(G.time * 4) * 3) * S, w.y * S) end
+		foxFlame.Enabled = w ~= nil; foxSpark.Enabled = w ~= nil
+		for _, f in Mg.fx do -- each spell as it is cast, once
+			if not seen[f] then
+				seen[f] = true
+				local n = COUNT[f.type]
+				if n and f.col then
+					local col = Draw.arr(f.col)
+					if f.pts then for _, q in f.pts do burst(q.x, q.h or 16, q.y, col, n, false) end -- lightning: at her hand and at everyone it jumps to
+					elseif f.x0 then -- a bolt or a dash: where it leaves and where it lands
+						burst(f.x0, f.h0 or f.h or 16, f.y0, col, n // 2, false); burst(f.x1, f.h1 or f.h or 16, f.y1, col, n, false)
+					elseif f.x then burst(f.x, (f.h or 0) + (f.type == "glyph" and 3 or 14), f.y, col, n, f.type == "burst" or f.type == "gale") end
+				end
+			end
+		end
+		for _, b in pool do
+			if b.t > 0 then b.t -= dt; if b.t <= 0 then b.light.Brightness = 0 else b.light.Brightness = b.light.Brightness * math.max(0, 1 - dt * 5) end end
+		end
+	end
+	return F
+end
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="43">
           <Properties>
             <string name="Name">Traffic</string>
             <string name="Source"><![CDATA[--!nolint
@@ -10989,7 +11222,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="42">
+        <Item class="ModuleScript" referent="44">
           <Properties>
             <string name="Name">Ui</string>
             <string name="Source"><![CDATA[--!nolint
@@ -11202,7 +11435,7 @@ return Ui
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="43">
+        <Item class="ModuleScript" referent="45">
           <Properties>
             <string name="Name">Viewmodel</string>
             <string name="Source"><![CDATA[--!nolint
@@ -11404,7 +11637,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="44">
+        <Item class="ModuleScript" referent="46">
           <Properties>
             <string name="Name">Weapons</string>
             <string name="Source"><![CDATA[--!nolint
