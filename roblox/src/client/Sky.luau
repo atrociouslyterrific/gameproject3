@@ -12,7 +12,7 @@ local S = Draw.S
 return function(G)
 	local LOOK = {
 		-- the night: what reaches a surface with no lamp near it (gl.js: sky 0.032,0.043,0.070 + moon 0.056,0.072,0.118, then the grade lifts it)
-		ambient = Color3.new(0.16, 0.18, 0.26), outdoor = Color3.new(0.13, 0.15, 0.24), brightness = 0.4,
+		ambient = Color3.new(0.46, 0.50, 0.66), outdoor = Color3.new(0.42, 0.47, 0.66), brightness = 1.1, -- (lifted well above the original's: Roblox's night is far blacker on a screen)
 		moonTint = Color3.new(0.34, 0.42, 0.66),
 		flash = Color3.new(0.5, 0.56, 0.75),         -- lightning, added to everything (uFlash)
 		-- the air. The original fogs to the sky's horizon colour as exp(-(d/820)^1.6): most of the way there at 200 studs,

@@ -83,3 +83,11 @@ Keyboard and mouse only. As the web game, except that pause is **P** (Esc belong
 - **Part count.** About 32,000 parts stand for the skyline and some 31,000 to 34,000 for the streets near you. If that
   is too heavy, lower `RADIUS` or `FINE` in `src/client/CityView.luau`.
 - No touch or gamepad controls.
+
+## Gun models
+
+The four guns in Tsubaki's hands are the original game's own models. `tools/pack_weapons.py` packs their meshes and
+colour maps out of `js/weapons_data.js` into `src/client/GunData`, and `src/client/GunMesh.luau` builds them at runtime
+with `EditableMesh` and `EditableImage`, so no asset has to be uploaded. If the engine refuses, or until a gun has been
+built, `Weapons` draws the block version. This has not been seen running in Studio. `tools/export_weapons.py` writes
+the same guns as `.glb` files into `models/`, for importing as assets instead.

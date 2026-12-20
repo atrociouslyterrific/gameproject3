@@ -119,7 +119,7 @@ function Ui.canvas(gui, name, order)
 		local vp = cam.ViewportSize
 		if vp.X ~= vx or vp.Y ~= vy then
 			vx, vy = vp.X, vp.Y
-			K = math.max(0.1, math.min(vy / 640, vx / 1024))
+			K = math.max(0.1, math.min(vy / 500, vx / 800)) -- (drawn a quarter larger than the original's, to be read in a small window)
 			W, H = vx / K, vy / K
 			scale.Scale = K; root.Size = UDim2.fromOffset(W, H)
 		end

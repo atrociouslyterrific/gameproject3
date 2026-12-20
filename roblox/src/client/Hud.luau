@@ -63,7 +63,7 @@ return function(G, gui)
 	end
 	local world = hang(0, 0, 0, 0); world.Size = UDim2.fromScale(1, 1) -- marks over people and places, under the instruments
 	local WP = Ui.pool(world)
-	local TL, TR, TM = hang(0, 0, 0, 0), hang(1, -1024, 0, 0), hang(0.5, -512, 0, 0)
+	local TL, TR, TM = hang(0, 0, 0, 40), hang(1, -1024, 0, 0), hang(0.5, -512, 0, 0)
 	local BL, BR, BM = hang(0, 0, 1, -640), hang(1, -1024, 1, -640), hang(0.5, -512, 1, -640)
 	local MID = hang(0.5, -512, 0.5, -320)
 	local MP = Ui.pool(MID)
@@ -385,7 +385,7 @@ return function(G, gui)
 		local hurt = p.hurtT * 2
 		local cast = max(0, 1 - (t - (G.magic.castAt or -10)) * 2.4)
 		if hurt > 0 then pulse(min(0.85, hurt * 0.6), pulseCol) elseif cast > 0 and G.magic.castCol then pulse(cast * cast * 0.5, arr(G.magic.castCol)) else pulse(0) end
-		danger(min(0.8, max(p.hurtT * 0.85, hot and 0.26 + sin(t * 6) * 0.08 or 0, (p.hp < 30 and not p.dead) and 0.3 or 0)))
+		danger(min(0.32, max(p.hurtT * 0.45, hot and 0.07 + sin(t * 6) * 0.03 or 0, (p.hp < 30 and not p.dead) and 0.18 or 0)))
 		local fo = focus and clamp(min(G.focusT * 2, ((G.focusMax or 7) - G.focusT) * 5), 0, 1) or 0
 		if fo > 0 then
 			local wave = 1 - ((t * 0.36) % 1) * 1.25

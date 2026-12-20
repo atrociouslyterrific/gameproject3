@@ -5,6 +5,7 @@
 -- own eyes. Figures are pooled: only people near the player have one, and those a long way off are drawn with eight parts.
 local Draw = require(script.Parent.Draw)
 local Weapons = require(script.Parent.Weapons)
+local PeopleMod = require(script.Parent.People)
 local S, hex = Draw.S, Draw.hex
 local M = Enum.Material
 local PI, TAU = math.pi, math.pi * 2
@@ -15,6 +16,7 @@ return function(G)
 	local VM = require(script.Parent.Viewmodel)(G, Rig)
 	local HS = G.HS
 	local folder = Instance.new("Folder"); folder.Name = "People"; folder.Parent = workspace
+	local People = PeopleMod(G); People.start()
 	local RANGE = 1100 -- (units) how far off people are drawn
 	local NEAR, NEAR_OUT = 420, 470 -- inside this they are drawn in full
 	local function ease(u) return u * u * (3 - 2 * u) end
@@ -28,6 +30,7 @@ return function(G)
 	end
 	local function release(n, f)
 		figs[n] = nil
+		if f.av then f.av = nil; f.fade = nil end
 		f.model.Parent = nil; f.bb.Enabled = false; f.torch.Enabled = false
 		if f.hl then f.hl.Enabled = false end
 		pool[#pool + 1] = f
@@ -442,7 +445,7 @@ return function(G)
 		local key = id .. (sil and "+" or "")
 		local kit = f.kits[key]
 		if not kit then
-			if G.WEAPONS[id].melee then kit = Weapons.sword(G.WEAPONS[id].range * 0.34, f.u) else kit = Weapons.gun(id, sil, true, false, f.u) end
+			if G.WEAPONS[id].melee then kit = Weapons.sword(G.WEAPONS[id].range * 0.34 * (f.bu and 0.7 or 1), f.bu or f.u) else kit = Weapons.gun(id, sil, true, false, f.u) end
 			f.kits[key] = kit
 		end
 		for k, other in f.kits do if other ~= kit and k:sub(1, 1) ~= "_" then Weapons.hide(other) end end
@@ -459,7 +462,9 @@ return function(G)
 		return col, glow
 	end
 	View.inkGlow = inkGlow
+	local avHold = {} -- the weapons held by the player's avatar (see Avatar)
 	local function drawPlayer(p, dt, firstPerson)
+		if avHold.kits and (p.car or firstPerson or not (G.avatar and G.avatar.active)) then for _, k in avHold.kits do Weapons.hide(k) end end
 		if p.car then
 			local f = figs[p]
 			if f then release(p, f) end
@@ -472,6 +477,32 @@ return function(G)
 			if f then release(p, f) end
 			trailHide(); VM.hide()
 			G.muzzle = { p.x + cos(p.ang) * 5, p.z + 16, p.y + sin(p.ang) * 5 }
+			-- what she has drawn, in the avatar's hand
+			local wid = nil
+			if not (p.drag or p.climb or p.swim or not p.armed or p.dead) then wid = p.cur end
+			if G.avatar.swinging and not (p.dead or p.swim) and G.WEAPONS[p.swingId or "katana"] then wid = p.swingId or "katana" end -- a cut is made with the blade, whatever else is out
+			avHold.u = HS * S * 1.7 -- (drawn large: the avatar's hands are big, and it is seen from further back)
+			avHold.bu = HS * S * 2.5 -- (and blades larger still, or they are a hair's width from behind)
+			if wid then
+				local melee = G.WEAPONS[wid].melee == true
+				local kit = playerKit(avHold, wid, not melee and p.sil[wid] == true)
+				local cf = G.avatar.grip(melee and (G.avatar.bladeTilt or 0.55) or (G.avatar.recoil or 0), melee)
+				if melee and kit.steel and #kit.steel > 1 then -- the cut leaves a streak of light behind the blade
+					if not kit.trail then
+						local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+						a0.Parent = kit.steel[math.max(1, #kit.steel - math.max(1, #kit.steel // 3))]; a1.Parent = kit.steel[#kit.steel]
+						local tr = Instance.new("Trail")
+						tr.Attachment0 = a0; tr.Attachment1 = a1; tr.Lifetime = 0.07; tr.MinLength = 0; tr.LightEmission = 0.5; tr.FaceCamera = false
+						tr.Color = ColorSequence.new(Color3.new(1, 0.9, 0.75), Color3.new(1, 0.35, 0.08))
+						tr.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.62), NumberSequenceKeypoint.new(0.4, 0.88), NumberSequenceKeypoint.new(1, 1) }); tr.Enabled = false; tr.Parent = kit.steel[1]
+						kit.trail = tr
+					end
+					kit.trail.Enabled = G.avatar.striking == true
+				end
+				Weapons.place(kit, G.avatar.folder, cf, 1)
+				Weapons.fade(kit, G.magic.veil > 0 and 0.75 or 0)
+				if not melee then local m = Weapons.point(kit, cf, kit.muzzle[1], kit.muzzle[2], 0); G.muzzle = { m.X / S, m.Y / S, m.Z / S } end
+			elseif avHold.kits then for _, k in avHold.kits do Weapons.hide(k) end end
 			return
 		end
 		local fit = Rig.fit(p, "player")
@@ -661,8 +692,23 @@ return function(G)
 		local d = (x - ex) * (x - ex) + (y - ey) * (y - ey)
 		return d < ((f and f.lod == 0) and NEAR_OUT * NEAR_OUT or NEAR * NEAR) and 0 or 1
 	end
+	-- Near to, a person is a blocky Roblox character (People) and the block body worked out above is hidden under it.
+	local function overlay(e, kind, lod, dead, dt)
+		local f = figs[e]
+		if not f then return end
+		if lod == 0 and People.ready() then
+			f.av = true; f.fade = nil; Rig.fade(f, 1)
+			local armed = (kind == "guard" or kind == "cop") and not dead
+			local raise = armed and (e.state == "alert" and 1.45 or (e.state == "investigate" or e.state == "search") and 0.75) or 0
+			local grip = People.draw(e, Rig.fit(e, kind), dead, dt, raise)
+			if f.gun and f.gun.shown then
+				if raise > 0 then Weapons.place(f.gun, f.model, grip, 1) else Weapons.hide(f.gun) end
+			end
+		elseif f.av then f.av = nil; f.fade = nil; Rig.fade(f, 0) end
+	end
 	function View.update(dt, firstPerson)
 		stamp += 1
+		People.begin()
 		local p = G.player
 		local focus = G.focusT > 0
 		local eye = G.cam and G.cam.eye
@@ -671,20 +717,26 @@ return function(G)
 			if math.abs(n.x - p.x) < RANGE and math.abs(n.y - p.y) < RANGE and not n.gone then
 				local lod = lodOf(figs[n], n.x, n.y, ex, ey)
 				if n.dead then corpse(n, n.kind, lod) else drawNpc(n, dt, focus, lod) end
+				overlay(n, n.kind, lod, n.dead == true, dt)
 			end
 		end
 		for _, b in G.bodies do
 			if not b.gone and math.abs(b.x - p.x) < RANGE and math.abs(b.y - p.y) < RANGE then
 				local f = figs[b]
-				if not f or f.stamp ~= stamp then corpse(b, b.kind or "guard", lodOf(f, b.x, b.y, ex, ey)) end
+				if not f or f.stamp ~= stamp then
+					local lod = lodOf(f, b.x, b.y, ex, ey)
+					corpse(b, b.kind or "guard", lod); overlay(b, b.kind or "guard", lod, true, dt)
+				end
 			end
 		end
+		People.finish()
 		drawPlayer(p, dt, firstPerson == true and not p.dead)
 		for n, f in figs do
 			if f.stamp ~= stamp then release(n, f) end
 		end
 	end
 	function View.clear()
+		People.clear()
 		for n, f in figs do release(n, f) end
 	end
 	return View

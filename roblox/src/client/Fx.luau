@@ -123,7 +123,7 @@ return function(G)
 		if not v.p then v.p = take("ball", M.SmoothPlastic, arr(f.col)) end
 		local u = f.t / f.dur
 		local k = f.t * (1 - 0.5 * u)
-		orb(v.p, f.x + (f.vx or 0) * k, f.h + f.t * 7, f.y + (f.vy or 0) * k, (f.r or 1.5) * HS * (1 + u * 3.2) * 1.2, 1 - 0.3 * (1 - u) * min(1, u * 9))
+		orb(v.p, f.x + (f.vx or 0) * k, f.h + f.t * 7, f.y + (f.vy or 0) * k, (f.r or 1.5) * HS * (1 + u * 3.2) * 0.75, 1 - 0.13 * (1 - u) * min(1, u * 9)) -- (faint and small: a ball of smoke has a hard edge here)
 	end
 	function draw.spark(f, v)
 		if not v.p then v.p = take("ball", M.Neon, Color3.new(1, 0.8, 0.4)) end
@@ -626,7 +626,7 @@ return function(G)
 			local key = g.state .. (k * 100)
 			if c.key ~= key then
 				c.key = key
-				for i, w in c.w do w.Color = col; w.Transparency = 1 - min(0.6, (i <= SLICES * 2 and 0.07 or 0.12) * k * 3) end
+				for i, w in c.w do w.Color = col; w.Transparency = 1 - min(0.6, (i <= SLICES * 2 and 0.07 or 0.12) * k * (G.focusT > 0 and 3 or 1.1)) end -- (neon glows: out of focus, several cones together painted the whole street their colour)
 			end
 			if fresh or (coneTurn + slot) % 3 == 0 then coneShape(c, g) end -- (the rays are cast ten times a second, turn and turn about)
 		end
@@ -711,7 +711,7 @@ return function(G)
 					local o = steam[n]
 					if not o then o = take("ball", M.SmoothPlastic, STEAM); steam[n] = o end
 					local u = (G.time * 0.3 + j / 6 + vt.f * 60) % 1
-					orb(o, (vt.tx + 0.5) * TS + sin(G.time * 0.7 + j * 2 + vt.tx) * u * 11, 3 + u * 74, (vt.ty + 0.5) * TS + cos(G.time * 0.5 + j) * u * 8, (5 + u * 17) * 1.3, 1 - 0.2 * (1 - u) * min(1, u * 6))
+					orb(o, (vt.tx + 0.5) * TS + sin(G.time * 0.7 + j * 2 + vt.tx) * u * 11, 3 + u * 74, (vt.ty + 0.5) * TS + cos(G.time * 0.5 + j) * u * 8, (5 + u * 17) * 0.9, 1 - 0.06 * (1 - u) * min(1, u * 6)) -- (barely there: a ball of steam has a hard edge here)
 				end
 			end
 		end
