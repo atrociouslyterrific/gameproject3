@@ -445,7 +445,7 @@ return function(G)
 		local key = id .. (sil and "+" or "")
 		local kit = f.kits[key]
 		if not kit then
-			if G.WEAPONS[id].melee then kit = Weapons.sword(G.WEAPONS[id].range * 0.34, f.u) else kit = Weapons.gun(id, sil, true, false, f.u) end
+			if G.WEAPONS[id].melee then kit = Weapons.sword(G.WEAPONS[id].range * 0.34 * (f.bu and 0.7 or 1), f.bu or f.u) else kit = Weapons.gun(id, sil, true, false, f.u) end
 			f.kits[key] = kit
 		end
 		for k, other in f.kits do if other ~= kit and k:sub(1, 1) ~= "_" then Weapons.hide(other) end end
@@ -480,11 +480,25 @@ return function(G)
 			-- what she has drawn, in the avatar's hand
 			local wid = nil
 			if not (p.drag or p.climb or p.swim or not p.armed or p.dead) then wid = p.cur end
-			avHold.u = HS * S
+			if G.avatar.swinging and not (p.dead or p.swim) and G.WEAPONS[p.swingId or "katana"] then wid = p.swingId or "katana" end -- a cut is made with the blade, whatever else is out
+			avHold.u = HS * S * 1.7 -- (drawn large: the avatar's hands are big, and it is seen from further back)
+			avHold.bu = HS * S * 2.5 -- (and blades larger still, or they are a hair's width from behind)
 			if wid then
 				local melee = G.WEAPONS[wid].melee == true
 				local kit = playerKit(avHold, wid, not melee and p.sil[wid] == true)
-				local cf = G.avatar.grip(melee and 0.55 or 0)
+				local cf = G.avatar.grip(melee and (G.avatar.bladeTilt or 0.55) or (G.avatar.recoil or 0), melee)
+				if melee and kit.steel and #kit.steel > 1 then -- the cut leaves a streak of light behind the blade
+					if not kit.trail then
+						local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+						a0.Parent = kit.steel[math.max(1, #kit.steel - math.max(1, #kit.steel // 3))]; a1.Parent = kit.steel[#kit.steel]
+						local tr = Instance.new("Trail")
+						tr.Attachment0 = a0; tr.Attachment1 = a1; tr.Lifetime = 0.07; tr.MinLength = 0; tr.LightEmission = 0.5; tr.FaceCamera = false
+						tr.Color = ColorSequence.new(Color3.new(1, 0.9, 0.75), Color3.new(1, 0.35, 0.08))
+						tr.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.62), NumberSequenceKeypoint.new(0.4, 0.88), NumberSequenceKeypoint.new(1, 1) }); tr.Enabled = false; tr.Parent = kit.steel[1]
+						kit.trail = tr
+					end
+					kit.trail.Enabled = G.avatar.striking == true
+				end
 				Weapons.place(kit, G.avatar.folder, cf, 1)
 				Weapons.fade(kit, G.magic.veil > 0 and 0.75 or 0)
 				if not melee then local m = Weapons.point(kit, cf, kit.muzzle[1], kit.muzzle[2], 0); G.muzzle = { m.X / S, m.Y / S, m.Z / S } end

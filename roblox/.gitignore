@@ -1,1 +1,3 @@
 tests/*.gen.luau
+TsubakiTest.rbxlx
+*.rbxlx.lock

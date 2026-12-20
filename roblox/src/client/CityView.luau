@@ -183,7 +183,7 @@ return function(G)
 				local col = l.col and rgbs(l.col) or WARM
 				local holder = Draw.part(model, Vector3.new(0.2, 0.2, 0.2), CFrame.new(l.x * S, hgt * S, l.y * S), col)
 				holder.Transparency = 1
-				local pl = Draw.light(holder, col, math.clamp(l.r * S * 1.25, 8, 60), l.clip and 1.4 or 1.1)
+				local pl = Draw.light(holder, l.col and col:Lerp(WARM, 0.5) or col, math.clamp(l.r * S * 1.25, 8, 60), (l.clip and 1.4 or 1.1) * (l.col and 0.8 or 1)) -- (a coloured lamp tints the street; it does not paint it)
 				pl.Enabled = false
 				l.inst = pl; l.near = false
 				table.insert(chunk.lights, l)

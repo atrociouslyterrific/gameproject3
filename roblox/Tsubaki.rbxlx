@@ -11,7 +11,7 @@
       <float name="ClockTime">0</float>
       <float name="EnvironmentDiffuseScale">0.25</float>
       <float name="EnvironmentSpecularScale">0.6</float>
-      <float name="ExposureCompensation">0.35</float>
+      <float name="ExposureCompensation">0.9</float>
       <bool name="GlobalShadows">true</bool>
       <Color3 name="OutdoorAmbient">
         <R>0.13</R>
@@ -4081,13 +4081,20 @@ local loading = Instance.new("TextLabel")
 loading.Size = UDim2.fromScale(1, 1); loading.BackgroundColor3 = Color3.fromRGB(8, 9, 13); loading.TextColor3 = Color3.fromRGB(217, 178, 95); loading.Font = Enum.Font.GothamBold; loading.TextSize = 22; loading.ZIndex = 50
 loading.Text = "椿  building Kagerō City…"; loading.Parent = gui
 task.spawn(function() -- Roblox's own furniture is not wanted: there is no avatar, no backpack, no leaderboard
-	for _ = 1, 20 do
+	for try = 1, 20 do
 		local ok = pcall(function()
-			for _, t in { Enum.CoreGuiType.PlayerList, Enum.CoreGuiType.Backpack, Enum.CoreGuiType.Health, Enum.CoreGuiType.EmotesMenu } do StarterGui:SetCoreGuiEnabled(t, false) end
+			for _, t in { Enum.CoreGuiType.PlayerList, Enum.CoreGuiType.Backpack, Enum.CoreGuiType.Health, Enum.CoreGuiType.EmotesMenu, Enum.CoreGuiType.Chat } do StarterGui:SetCoreGuiEnabled(t, false) end
 		end)
-		if ok then break end
+		pcall(function() StarterGui:SetCore("ChatActive", false) end)
+		if ok and try > 6 then break end -- (said several times over: the chat window comes up late)
 		task.wait(0.5)
 	end
+end)
+task.spawn(pcall, function() -- nor its chat window: the game is played alone
+	local tcs = game:GetService("TextChatService")
+	local w, b = tcs:WaitForChild("ChatWindowConfiguration", 5), tcs:WaitForChild("ChatInputBarConfiguration", 5)
+	if w then w.Enabled = false end
+	if b then b.Enabled = false end
 end)
 Lighting.FogColor = Color3.fromRGB(14, 17, 30); Lighting.FogStart = 250; Lighting.FogEnd = 1500
 
@@ -4100,6 +4107,7 @@ local Figures = require(script.Figures)(G)
 local SpellFx = require(script.SpellFx)(G)
 local Cars = require(script.CarView)(G)
 local Cam = require(script.Camera)(G)
+if Avatar.setCamera then Avatar.setCamera(Cam) end
 local Fx = require(script.Fx)(G)
 local Sky = require(script.Sky)(G)
 local Hud = require(script.Hud)(G, gui)
@@ -4115,7 +4123,8 @@ G.saveHook = function(slot, d)
 end
 
 local keys, mouseDown, crouch, jumpQ, coinAt = {}, false, false, false, nil
-local function clearInput() table.clear(keys); mouseDown = false; jumpQ = false; coinAt = nil; G.aiming = false; G.coinPreview = nil end
+local clearMore
+local function clearInput() table.clear(keys); mouseDown = false; jumpQ = false; coinAt = nil; G.aiming = false; G.coinPreview = nil; if clearMore then clearMore() end end
 local function reading() return G.showMap or G.showLog end
 local function ahead() local p = G.player; return { x = p.x + math.cos(G.cam.yaw) * 300, y = p.y + math.sin(G.cam.yaw) * 300 } end
 local function page(which) -- the map, the journal, or neither
@@ -4123,6 +4132,38 @@ local function page(which) -- the map, the journal, or neither
 	clearInput()
 	if which == "map" then Menus.map() elseif which == "log" then Menus.journal() else Menus.close() end
 end
+
+-- Two things that make her hands feel quicker. A cut turns her to whoever is close and near the middle of the view, and she
+-- keeps facing them for a moment, so a blade need not be lined up like a gun. And a click or a V that comes a little too
+-- soon — while the last cut or shot is still finishing — is remembered and made the moment she is free.
+local lock, lockT, wantAtk, wantMelee = nil, 0, nil, nil
+local function cutAt()
+	local p = G.player
+	local yaw, best, bestD = G.cam.yaw, nil, 0.8
+	for _, n in G.npcs do
+		if not n.dead and not n.gone then
+			local dx, dy = n.x - p.x, n.y - p.y
+			local d = math.sqrt(dx * dx + dy * dy)
+			if d > 1 and d < 62 and math.abs((n.z or 0) - (p.z or 0)) < 20 then
+				local off = math.abs((math.atan2(dy, dx) - yaw + math.pi) % (2 * math.pi) - math.pi)
+				if off < bestD then best, bestD = n, off end
+			end
+		end
+	end
+	if best then lock = best; lockT = 0.3; p.ang = math.atan2(best.y - p.y, best.x - p.x) end
+end
+local function ready() local p = G.player; return p.cd <= 0 and p.reloadT <= 0 and not (p.dead or p.car or p.climb or p.leap) end
+local function attack()
+	local p = G.player
+	if not ready() and p.armed then wantAtk = os.clock(); return end
+	if p.armed and G.WEAPONS[p.cur].melee then cutAt() end
+	local a = ahead(); G.actAttack(a.x, a.y, true)
+end
+local function melee()
+	if not ready() then wantMelee = os.clock(); return end
+	cutAt(); G.actMelee()
+end
+clearMore = function() lock = nil; lockT = 0; wantAtk = nil; wantMelee = nil end
 
 local showTitle
 local function resume() clearInput(); Menus.close(); state = "play" end
@@ -4195,11 +4236,14 @@ local function keyDown(code)
 		if G.canThrow() then coinAt = 0 else local a = G.aimPoint(); G.actCoin(a.x, a.y) end
 	elseif code == K.R then G.actReload()
 	elseif code == K.Space then jumpQ = true
-	elseif code == K.V then G.actMelee()
+	elseif code == K.V then melee()
 	elseif code == K.C then crouch = not crouch
 	elseif code == K.X then G.actFocus()
 	elseif code == K.H then G.actHolster()
 	elseif code == K.U then G.toggleView()
+	elseif code == K.LeftBracket or code == K.RightBracket then -- how fast the mouse turns her
+		Cam.sens = math.clamp(Cam.sens * (code == K.RightBracket and 1.2 or 1 / 1.2), 0.0042 * 0.2, 0.0042 * 5)
+		G.msg(string.format("Mouse speed %d%%", math.floor(Cam.sens / 0.0042 * 100 + 0.5)), 1.5)
 	elseif code == K.I then G.tutorialSkip()
 	elseif code == K.O then G.tutorialToggle()
 	elseif SLOT[code] then G.actSwitch(SLOT[code])
@@ -4219,7 +4263,7 @@ UserInputService.InputBegan:Connect(function(input, typing)
 		keyDown(input.KeyCode)
 	elseif state == "play" and not reading() then
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			local a = ahead(); mouseDown = true; G.actAttack(a.x, a.y, true)
+			mouseDown = true; attack()
 		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then G.aiming = true end
 	end
 end)
@@ -4233,7 +4277,7 @@ UserInputService.InputChanged:Connect(function(input)
 		G.actSwitch(input.Position.Z < 0 and "next" or "prev")
 	end
 end)
-UserInputService.WindowFocusReleased:Connect(function() if state == "play" then pause() else clearInput() end end)
+UserInputService.WindowFocusReleased:Connect(function() if G.touring then return end; if state == "play" then pause() else clearInput() end end)
 
 -- ---------------------------------------------------------------- every frame
 local inp = { mx = 0, my = 0, sneak = false, run = false, drop = false, brake = false, jump = false, climb = false, fire = false, aimX = 0, aimY = 0, hold = false }
@@ -4254,6 +4298,15 @@ local function frame(dt)
 		local yaw = Cam.yaw
 		local cy, sy, a = math.cos(yaw), math.sin(yaw), ahead()
 		G.cam.yaw = yaw
+		if wantAtk and os.clock() - wantAtk > 0.4 then wantAtk = nil end
+		if wantMelee and os.clock() - wantMelee > 0.4 then wantMelee = nil end
+		if (wantAtk or wantMelee) and ready() then
+			if wantMelee then wantMelee = nil; wantAtk = nil; melee() else wantAtk = nil; attack() end
+		end
+		if lockT > 0 then
+			lockT -= dt
+			if lock and not lock.gone and lockT > 0 then a = { x = lock.x, y = lock.y } else lock = nil; lockT = 0 end
+		end
 		-- on foot W is "away from the camera"; in a car W is the accelerator and A/D steer
 		inp.mx = p.car and s or cy * f - sy * s; inp.my = p.car and -f or sy * f + cy * s
 		inp.sneak = crouch; inp.run = run; inp.drop = run; inp.brake = keys[K.Space] == true; inp.jump = jumpQ; inp.climb = keys[K.Space] == true
@@ -4309,6 +4362,13 @@ Hud.show(false)
 loading:Destroy()
 showTitle()
 RunService:BindToRenderStep("Tsubaki", Enum.RenderPriority.Camera.Value + 1, frame)
+do -- a scripted play-through, for looking the game over in Studio: only there, and only in the test place, which alone carries it
+	local auto = script:FindFirstChild("AutoPlay")
+	if auto and RunService:IsStudio() then
+		task.spawn(require(auto), { G = G, Cam = Cam, start = start, keyDown = keyDown, keyUp = keyUp, attack = attack,
+			fire = function(v) mouseDown = v end, state = function() return state end })
+	end
+end
 ]]></string>
         </Properties>
         <Item class="ModuleScript" referent="24">
@@ -4615,11 +4675,35 @@ return function(G)
 	local char, hum, root, tracks, parts, offset = nil, nil, nil, {}, {}, 3
 	local shown, playing, lx, ly, lz = true, nil, nil, nil, nil
 	local hand, handDrop = nil, 0
+	local face, faceT = nil, 0 -- the way the body is turned: the way she walks, or the way she aims while she fights
+	local joints, pose, blend, wrote, size = {}, {}, {}, {}, 1 -- the body's joints by name, and what is asked of each this frame
+	local JOINTS = { "Root", "Waist", "Neck", "RightShoulder", "RightElbow", "RightWrist", "LeftShoulder", "LeftElbow", "RightHip", "RightKnee", "LeftHip", "LeftKnee" }
+	local Camera = nil
+	local fallT = 0
+	local ik, ikAt = nil, nil -- her left hand is brought to the grip, below the right, by Roblox's own solver
+	-- A cut, as the body makes it. Each is two poses, wound up and cut through, and thirteen numbers to a pose: right arm
+	-- (lift, swing, twist, elbow, wrist), left arm (lift, swing, elbow), waist (turn, bow), the whole body's turn, how far
+	-- she sinks, and how far the right foot is put forward. She goes from wherever the last cut left her to the wind-up,
+	-- whips through to the end, rides on a little, and comes back to guard: so three cuts run into one another.
+	local GUARD = { 0.9, 0.35, 0, 0.75, 0, 0.95, -0.7, 0.9, 0, 0, 0, 0, 0 }
+	local CUTS = {
+		{ { 2.35, -1.1, -0.9, 0.95, 0.55, 2.05, -1.45, 1.1, -0.45, 0.12, -0.5, 0.02, 0.3 }, { 1.05, 1.0, 0.9, 0.12, -0.25, 1.0, 0.4, 0.45, 0.5, -0.32, 0.55, 0.13, 1 } }, -- down across from the right shoulder
+		{ { 1.45, 1.25, 1.1, 1.0, 0.5, 1.3, 0.6, 0.9, 0.5, 0, 0.55, 0.06, 0.6 }, { 1.45, -1.25, -1.1, 0.1, -0.6, 1.3, -1.45, 0.5, -0.55, -0.15, -0.6, 0.1, 1 } }, -- back across, level
+		{ { 3.05, 0.1, 0, 1.1, 0.9, 2.95, -0.5, 1.2, 0, 0.3, 0, 0, 0.2 }, { 1.3, 0.1, 0, 0.08, -0.1, 1.2, -0.5, 0.5, 0, -0.36, 0, 0.2, 1.3 } }, -- and straight down from overhead
+	}
+	local cutP, cutFrom, cutN = table.clone(GUARD), table.clone(GUARD), nil
+	local function mix(a, b, k) local o = table.create(13); for i = 1, 13 do o[i] = a[i] + (b[i] - a[i]) * k end return o end
 	A.folder = Instance.new("Folder"); A.folder.Name = "AvatarKit"; A.folder.Parent = workspace
 	-- Where a weapon is held: at her right hand, pointing the way she faces (tilt: how far the point is lifted).
-	function A.grip(tilt)
+	function A.grip(tilt, blade)
 		local p = G.player
-		local dir = Vector3.new(math.cos(p.ang), tilt or 0, math.sin(p.ang))
+		local a = face or p.ang
+		local dir = Vector3.new(math.cos(a), tilt or 0, math.sin(a))
+		-- a blade goes where the hand turns it (Roblox holds a tool standing up out of the fist), leaning a little the way she faces
+		if blade and hand and hand.Parent and hand.Name == "RightHand" then
+			local v = hand.CFrame.LookVector * 0.75 - hand.CFrame.UpVector * 0.65 + Vector3.new(math.cos(a), 0, math.sin(a)) * 0.15
+			if v.Magnitude > 0.05 then dir = v.Unit end
+		end
 		local at = (hand and hand.Parent) and (hand.CFrame * CFrame.new(0, -handDrop, 0)).Position or (root.Position + dir * 1.2)
 		return CFrame.lookAt(at, at + dir)
 	end
@@ -4640,6 +4724,15 @@ return function(G)
 				local a = f and f:FindFirstChildOfClass("Animation")
 				if a then local ok, t = pcall(function() return animator:LoadAnimation(a) end); if ok and t then tracks[name] = t end end
 			end
+			-- holding something out, and cutting with it: Roblox's own, played over the walk
+			local r6a = h.RigType == Enum.HumanoidRigType.R6
+			for name, id in { tool = r6a and "rbxassetid://182393478" or "rbxassetid://507768375", slash = r6a and "rbxassetid://129967390" or "rbxassetid://522635514", lunge = r6a and "rbxassetid://129967478" or "rbxassetid://522638767" } do
+				local f = script0:FindFirstChild(name == "tool" and "toolnone" or name == "slash" and "toolslash" or "toollunge")
+				local a = f and f:FindFirstChildOfClass("Animation")
+				if not a then a = Instance.new("Animation"); a.AnimationId = id end
+				local ok, t = pcall(function() return animator:LoadAnimation(a) end)
+				if ok and t then t.Priority = name == "tool" and Enum.AnimationPriority.Action or Enum.AnimationPriority.Action2; t.Looped = name == "tool"; tracks[name] = t end
+			end
 			script0.Enabled = false
 			for _, t in animator:GetPlayingAnimationTracks() do t:Stop(0) end
 		end
@@ -4650,6 +4743,23 @@ return function(G)
 		end)
 		hand = c:FindFirstChild("RightHand") or c:FindFirstChild("Right Arm")
 		handDrop = (hand and hand.Name == "Right Arm") and hand.Size.Y / 2 or 0
+		ik = nil
+		pcall(function()
+			local lh, lu = c:FindFirstChild("LeftHand"), c:FindFirstChild("LeftUpperArm")
+			if not (lh and lu and hand and hand.Name == "RightHand") then return end
+			if not ikAt then
+				ikAt = Instance.new("Part"); ikAt.Name = "Grip"; ikAt.Anchored = true; ikAt.CanCollide = false; ikAt.CanQuery = false; ikAt.CanTouch = false
+				ikAt.Transparency = 1; ikAt.Size = Vector3.new(0.2, 0.2, 0.2); ikAt.Parent = A.folder
+			end
+			local k = Instance.new("IKControl")
+			k.Type = Enum.IKControlType.Position; k.EndEffector = lh; k.ChainRoot = lu; k.Target = ikAt; k.SmoothTime = 0; k.Weight = 0; k.Enabled = false
+			k.Parent = h; ik = k
+		end)
+		table.clear(joints); table.clear(wrote); table.clear(blend)
+		pcall(function() size = c:GetScale() end)
+		for _, d in c:GetDescendants() do
+			if table.find(JOINTS, d.Name) and (d:IsA("Motor6D") or d:IsA("AnimationConstraint")) then joints[d.Name] = d end
+		end
 		offset = (h.RigType == Enum.HumanoidRigType.R6) and 3 * (r.Size.Y / 2) or (h.HipHeight + r.Size.Y / 2)
 		for _, d in c:GetDescendants() do
 			if d:IsA("BasePart") then d.CanCollide = false; d.CanQuery = false; d.CanTouch = false; parts[#parts + 1] = d
@@ -4685,9 +4795,144 @@ return function(G)
 		end
 		local veil = math.max((G.magic and G.magic.veil > 0) and 0.75 or 0, A.ghost or 0) -- half-seen while the veil is on her; unseen, then forming, as she comes back
 		if show and veil ~= A.veil then A.veil = veil; for _, d in parts do if not d:IsA("Decal") then d.LocalTransparencyModifier = veil end end end
-		local cf = Draw.at(p.x, p.z, p.y, p.ang) * CFrame.new(0, offset, 0)
-		if p.dead then cf = Draw.at(p.x, p.z, p.y, p.ang) * CFrame.new(0, 0.6, 0) * CFrame.Angles(-math.pi / 2, 0, 0) end -- on her back
+		-- She walks the way she is going, not backwards or crabwise; aiming, cutting or shooting turns her to the sights.
+		if G.aiming or p.cd > 0 or p.swingT > 0 or G.time - (p.shotAt or -9) < 0.8 then faceT = 0.8 else faceT = math.max(0, faceT - dt) end
+		if not face then face = p.ang end
+		if p.climb then face = math.atan2(p.climb.dy, p.climb.dx)
+		elseif faceT > 0 then face = G.turnTo(face, p.ang, 22 * dt)
+		elseif p.moving and p.moveAng then face = G.turnTo(face, p.moveAng, 12 * dt) end
+		if A.faceLock then face = A.faceLock end -- (the test tour turns her to be looked at)
+		A.face = face
+		local cf = Draw.at(p.x, p.z, p.y, face) * CFrame.new(0, offset, 0)
+		fallT = p.dead and math.min(1, fallT + dt / 0.55) or 0
+		if p.dead then -- she goes over backwards, and lies there
+			local k = fallT * fallT
+			cf = Draw.at(p.x, p.z, p.y, face) * CFrame.new(0, offset * (1 - k) + 0.6 * k, 0) * CFrame.Angles(math.pi / 2 * k, 0, 0)
+		end
 		char:PivotTo(cf)
+		-- ---- the poses laid over Roblox's own animations (see `apply`, which writes them to the joints) ----
+		do
+			local sw = G.time - (p.swingAt or -9)
+			local wid = (p.armed and not (p.drag or p.climb or p.swim or p.dead)) and p.cur or nil
+			local w = wid and G.WEAPONS[wid]
+			-- the cut's clock: wound up by half the time the blade takes to land, through by half as long again after
+			local sid = G.WEAPONS[p.swingId or "katana"] or G.WEAPONS.katana
+			local t1 = sid.hitAt * 0.5
+			local t2 = sid.hitAt * 1.5
+			local tH = math.max(t2 + 0.12, (p.swingCd or 0.34) * 0.85)
+			A.swinging = sw >= 0 and sw < tH + 0.24 and not p.dead
+			local comboN = (p.combo or 0) % 3
+			if A.testCut then comboN, sw = A.testCut[1], A.testCut[2]; A.swinging = true end -- (the test tour holds a cut still to be looked at)
+			A.striking = A.swinging and sw > t1 * 0.7 and sw < t2 + 0.05 -- (the blade is moving fast: it leaves its streak)
+			A.bladeTilt = 0.55
+			local shot = G.time - (p.shotAt or -9)
+			A.recoil = (shot >= 0 and shot < 0.3) and 0.55 * math.exp(-shot * 16) or 0
+			local rigged = next(joints) ~= nil
+			-- without joints to pose (an R6 body), Roblox's tool animations stand in
+			if not rigged then
+				local out = w ~= nil or A.swinging
+				if tracks.tool and out ~= A.out then A.out = out; if out then tracks.tool:Play(0.12) else tracks.tool:Stop(0.2) end end
+				if tracks.slash and A.swinging and A.cutAt ~= p.swingAt then A.cutAt = p.swingAt; tracks.slash:Stop(0); tracks.slash:Play(0.03, 1, 1.6) end
+			end
+			table.clear(pose)
+			if rigged and show then
+				local ANG = CFrame.Angles
+				local function ease(k) k = math.clamp(k, 0, 1); return k * k * (3 - 2 * k) end
+				local function toward(name, target, rate) local v = blend[name] or 0; v += (target - v) * math.min(1, dt * rate); blend[name] = v; return v end
+				local pitch = Camera and Camera.pitch or 0
+				local gun = w ~= nil and not w.melee
+				local hot = G.aiming or p.cd > 0 or (shot >= 0 and shot < 0.8)
+				local aimW = toward("aim", (gun and hot) and 1 or 0, 16)
+				local readyW = toward("ready", (gun and not hot) and 1 or 0, 10)
+				local bladeW = toward("blade", (w ~= nil and w.melee) and 1 or 0, 10)
+				if A.swinging then bladeW = 1; blend.blade = 1 end
+				local sneakW = toward("sneak", (p.sneak and not p.air and not p.climb and not p.swim and not p.dead) and 1 or 0, 9)
+				local dragW = toward("drag", (p.drag and not p.dead) and 1 or 0, 8)
+				local leapW = toward("leap", p.leap and 1 or 0, 14)
+				local deadW = toward("dead", p.dead and 1 or 0, 5)
+				local hurtK = math.clamp((p.hurtT or 0) / 0.5, 0, 1)
+				local cast = G.time - ((G.magic and G.magic.castAt) or -9)
+				local castW = (cast >= 0 and cast < 0.55) and math.sin(cast / 0.55 * math.pi) or 0
+				local function arm(el, yaw, roll) return ANG(0, yaw or 0, 0) * ANG(el, 0, roll or 0) end -- el: 0 hangs, pi/2 points ahead
+				-- crouched: knees bent under her, back bowed, head up to see
+				if sneakW > 0.01 then
+					pose.Root = { CFrame.new(0, -0.42 * size * sneakW, 0), 1, true }
+					pose.Waist = { ANG(-0.42 * sneakW, 0, 0), 1, true }
+					pose.RightHip = { ANG(0.85 * sneakW, 0, 0), 1, true }; pose.LeftHip = { ANG(0.85 * sneakW, 0, 0), 1, true }
+					pose.RightKnee = { ANG(-1.25 * sneakW, 0, 0), 1, true }; pose.LeftKnee = { ANG(-1.25 * sneakW, 0, 0), 1, true }
+					pose.Neck = { ANG(0.34 * sneakW, 0, 0), 1, true }
+				end
+				-- her head follows where you look
+				do
+					local turn = math.clamp(G.angDiff(p.ang, face), -1.1, 1.1) * (1 - deadW)
+					local n = pose.Neck and pose.Neck[1] or CFrame.new()
+					pose.Neck = { n * ANG(pitch * 0.5 * (1 - deadW), -turn * 0.7, 0), 1, true }
+					if not pose.Waist then pose.Waist = { ANG(0, -turn * 0.3, 0), 1, true } else pose.Waist[1] = pose.Waist[1] * ANG(0, -turn * 0.3, 0) end
+				end
+				-- a gun carried low and ready in both hands; brought up to the eye to aim or fire, following the sights up and down
+				if readyW > 0.01 then
+					pose.RightShoulder = { arm(0.95, 0.25), readyW }; pose.RightElbow = { ANG(0.55, 0, 0), readyW }
+					pose.LeftShoulder = { arm(1.0, -0.75), readyW }; pose.LeftElbow = { ANG(0.7, 0, 0), readyW }
+				end
+				if aimW > 0.01 then
+					local up = math.pi / 2 + pitch + A.recoil * 0.5
+					pose.RightShoulder = { arm(up, 0.12), math.max(aimW, readyW) }; pose.RightElbow = { ANG(0.06, 0, 0), aimW }
+					pose.LeftShoulder = { arm(up - 0.08, -0.62), math.max(aimW, readyW) }; pose.LeftElbow = { ANG(0.5, 0, 0), aimW }
+					pose.Waist[1] = pose.Waist[1] * ANG(pitch * 0.25, 0, 0)
+				end
+				-- a blade: held before her in both hands, and the cuts made with it (see CUTS)
+				if bladeW > 0.01 then
+					if A.swinging then
+						local C = CUTS[comboN + 1]
+						local key = A.testCut and -comboN - 1 or p.swingN
+						if cutN ~= key then cutN = key; cutFrom = cutP end
+						if sw < t1 then local x = 1 - sw / t1; cutP = mix(cutFrom, C[1], 1 - x * x) -- drawn back, quick then slowing
+						elseif sw < t2 then cutP = mix(C[1], C[2], ((sw - t1) / (t2 - t1)) ^ 1.3) -- through, gathering speed
+						else
+							local ride = mix(C[2], C[1], -0.07 * (1 - math.exp(-(sw - t2) * 10))) -- it carries on a little past the end
+							cutP = sw < tH and ride or mix(ride, GUARD, ease((sw - tH) / 0.24))
+						end
+					else cutP = mix(cutP, GUARD, math.min(1, dt * 12)) end
+					local c = cutP
+					pose.RightShoulder = { ANG(0, c[2], 0) * ANG(c[1], 0, 0) * ANG(0, c[3], 0), bladeW }; pose.RightElbow = { ANG(c[4], 0, 0), bladeW }
+					pose.RightWrist = { ANG(c[5], 0, 0), bladeW }
+					if not ik then pose.LeftShoulder = { arm(c[6], c[7]), bladeW }; pose.LeftElbow = { ANG(c[8], 0, 0), bladeW } end
+					pose.Waist[1] = pose.Waist[1] * ANG(c[10] * bladeW, c[9] * bladeW, 0)
+					pose.Neck[1] = pose.Neck[1] * ANG(-c[10] * 0.6 * bladeW, -(c[9] + c[11]) * 0.8 * bladeW, 0) -- her eyes stay on them
+					local sink = c[12] * (1 - sneakW) * bladeW
+					local r0 = pose.Root and pose.Root[1] or CFrame.new()
+					pose.Root = { r0 * CFrame.new(0, -sink * size, 0) * ANG(0, c[11] * bladeW, 0), 1, true }
+					local function add(name, x) local q = pose[name]; if q then q[1] = q[1] * ANG(x, 0, 0) else pose[name] = { ANG(x, 0, 0), 1, true } end end
+					local st = c[13] * 0.38 * bladeW
+					add("RightHip", sink * 2 + st); add("LeftHip", sink * 2 - st)
+					add("RightKnee", -sink * 3 - st * 0.4); add("LeftKnee", -sink * 3 - st * 0.9)
+				end
+				if ik then
+					local on = bladeW > 0.01 and castW < 0.01 and dragW < 0.01 and leapW < 0.01 and deadW < 0.01
+					ik.Enabled = on; ik.Weight = bladeW
+					if on then local g = A.grip(0, true); ikAt.CFrame = CFrame.new(g.Position - g.LookVector * 0.5 * size) end
+				end
+				-- a tattoo spell: the left hand thrown out
+				if castW > 0.01 then pose.LeftShoulder = { arm(math.pi / 2 + pitch + 0.1, 0.15), castW }; pose.LeftElbow = { ANG(0.05, 0, 0), castW } end
+				-- hauling a body: bent to it, both arms down and back
+				if dragW > 0.01 then
+					pose.Waist[1] = pose.Waist[1] * ANG(-0.5 * dragW, 0, 0)
+					pose.RightShoulder = { arm(0.5, 0.2), dragW }; pose.LeftShoulder = { arm(0.5, -0.2), dragW }
+				end
+				-- dropping on somebody from above: arms high
+				if leapW > 0.01 then pose.RightShoulder = { arm(2.9, 0), leapW }; pose.LeftShoulder = { arm(2.9, 0), leapW } end
+				-- struck: she jolts back
+				if hurtK > 0.01 and not p.dead then
+					pose.Waist[1] = pose.Waist[1] * ANG(0.3 * hurtK, 0.2 * hurtK, 0)
+					pose.Neck[1] = pose.Neck[1] * ANG(0.3 * hurtK, 0, 0)
+				end
+				-- fallen: limp, arms thrown wide
+				if deadW > 0.01 then
+					pose.RightShoulder = { ANG(0, 0, 1.3), deadW }; pose.LeftShoulder = { ANG(0, 0, -1.3), deadW }
+					pose.RightHip = { ANG(0, 0, 0.25), deadW }; pose.LeftHip = { ANG(0, 0, -0.25), deadW }
+				end
+			end
+		end
 		-- what she is doing, from how she has moved since the last frame
 		local v, vz = 0, 0
 		if lx and dt > 0 then v = math.sqrt((p.x - lx) ^ 2 + (p.y - ly) ^ 2) * S / dt; vz = (p.z - lz) * S / dt end
@@ -4700,6 +4945,22 @@ return function(G)
 		elseif v > 0.6 then play(tracks.walk and "walk" or "run", math.clamp(v / 8, 0.5, 1.6))
 		else play("idle", 1) end
 	end
+	-- Roblox's Animator sets every joint's Transform each frame just before PreSimulation: written here, straight after, a
+	-- pose is laid over (or blended in place of) whatever its animations asked for, and the engine applies the lot.
+	local function apply()
+		if not char or not A.active then return end
+		for name, j in joints do
+			local want = pose[name]
+			if want and j.Parent then
+				local base = j.Transform
+				if wrote[name] and base == wrote[name][2] then base = wrote[name][1] end -- (the Animator did not run: do not pile a pose on a pose)
+				local out = want[3] and base * want[1] or base:Lerp(want[1], want[2])
+				j.Transform = out; wrote[name] = { base, out }
+			else wrote[name] = nil end
+		end
+	end
+	pcall(function() game:GetService("RunService").PreSimulation:Connect(apply) end)
+	function A.setCamera(c) Camera = c end
 	G.avatar = A
 	return A
 end
@@ -5337,8 +5598,9 @@ return function(G)
 				ox, oy = p.x - p.climb.dx / l * 4, p.y - p.climb.dy / l * 4
 			end
 		else
-			local side, want = (car or p.dead) and 0 or (G.aiming and 7 or 5), car and 95 or p.dead and 70 or G.aiming and 24 or 46
-			local px, ph, py = p.x + rx * side, (car and 20 or eye + 3), p.y + ry * side
+			local av = G.avatar and G.avatar.active -- (a Roblox avatar is broad: seen from further off and further over, so it never hides the sights)
+			local side, want = (car or p.dead) and 0 or (G.aiming and (av and 11 or 7) or (av and 9 or 5)), car and 95 or p.dead and 70 or G.aiming and (av and 38 or 24) or (av and 54 or 46)
+			local px, ph, py = p.x + rx * side, (car and 20 or eye + (av and (G.aiming and 2 or 8) or 3)), p.y + ry * side
 			if not G.free(px, py, 2) and not car then px, py = p.x, p.y end -- (never put the pivot inside a wall)
 			-- back from the pivot until something is in the way
 			local ground = G.rayDistS(px, py, ph, yaw + math.pi, -sp / math.max(0.2, cp), want * cp + 4)
@@ -6080,7 +6342,7 @@ return function(G)
 				local col = l.col and rgbs(l.col) or WARM
 				local holder = Draw.part(model, Vector3.new(0.2, 0.2, 0.2), CFrame.new(l.x * S, hgt * S, l.y * S), col)
 				holder.Transparency = 1
-				local pl = Draw.light(holder, col, math.clamp(l.r * S * 1.25, 8, 60), l.clip and 1.4 or 1.1)
+				local pl = Draw.light(holder, l.col and col:Lerp(WARM, 0.5) or col, math.clamp(l.r * S * 1.25, 8, 60), (l.clip and 1.4 or 1.1) * (l.col and 0.8 or 1)) -- (a coloured lamp tints the street; it does not paint it)
 				pl.Enabled = false
 				l.inst = pl; l.near = false
 				table.insert(chunk.lights, l)
@@ -6771,7 +7033,7 @@ return function(G)
 		local key = id .. (sil and "+" or "")
 		local kit = f.kits[key]
 		if not kit then
-			if G.WEAPONS[id].melee then kit = Weapons.sword(G.WEAPONS[id].range * 0.34, f.u) else kit = Weapons.gun(id, sil, true, false, f.u) end
+			if G.WEAPONS[id].melee then kit = Weapons.sword(G.WEAPONS[id].range * 0.34 * (f.bu and 0.7 or 1), f.bu or f.u) else kit = Weapons.gun(id, sil, true, false, f.u) end
 			f.kits[key] = kit
 		end
 		for k, other in f.kits do if other ~= kit and k:sub(1, 1) ~= "_" then Weapons.hide(other) end end
@@ -6806,11 +7068,25 @@ return function(G)
 			-- what she has drawn, in the avatar's hand
 			local wid = nil
 			if not (p.drag or p.climb or p.swim or not p.armed or p.dead) then wid = p.cur end
-			avHold.u = HS * S
+			if G.avatar.swinging and not (p.dead or p.swim) and G.WEAPONS[p.swingId or "katana"] then wid = p.swingId or "katana" end -- a cut is made with the blade, whatever else is out
+			avHold.u = HS * S * 1.7 -- (drawn large: the avatar's hands are big, and it is seen from further back)
+			avHold.bu = HS * S * 2.5 -- (and blades larger still, or they are a hair's width from behind)
 			if wid then
 				local melee = G.WEAPONS[wid].melee == true
 				local kit = playerKit(avHold, wid, not melee and p.sil[wid] == true)
-				local cf = G.avatar.grip(melee and 0.55 or 0)
+				local cf = G.avatar.grip(melee and (G.avatar.bladeTilt or 0.55) or (G.avatar.recoil or 0), melee)
+				if melee and kit.steel and #kit.steel > 1 then -- the cut leaves a streak of light behind the blade
+					if not kit.trail then
+						local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+						a0.Parent = kit.steel[math.max(1, #kit.steel - math.max(1, #kit.steel // 3))]; a1.Parent = kit.steel[#kit.steel]
+						local tr = Instance.new("Trail")
+						tr.Attachment0 = a0; tr.Attachment1 = a1; tr.Lifetime = 0.07; tr.MinLength = 0; tr.LightEmission = 0.5; tr.FaceCamera = false
+						tr.Color = ColorSequence.new(Color3.new(1, 0.9, 0.75), Color3.new(1, 0.35, 0.08))
+						tr.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.62), NumberSequenceKeypoint.new(0.4, 0.88), NumberSequenceKeypoint.new(1, 1) }); tr.Enabled = false; tr.Parent = kit.steel[1]
+						kit.trail = tr
+					end
+					kit.trail.Enabled = G.avatar.striking == true
+				end
 				Weapons.place(kit, G.avatar.folder, cf, 1)
 				Weapons.fade(kit, G.magic.veil > 0 and 0.75 or 0)
 				if not melee then local m = Weapons.point(kit, cf, kit.muzzle[1], kit.muzzle[2], 0); G.muzzle = { m.X / S, m.Y / S, m.Z / S } end
@@ -7512,7 +7788,7 @@ return function(G)
 		if not v.p then v.p = take("ball", M.SmoothPlastic, arr(f.col)) end
 		local u = f.t / f.dur
 		local k = f.t * (1 - 0.5 * u)
-		orb(v.p, f.x + (f.vx or 0) * k, f.h + f.t * 7, f.y + (f.vy or 0) * k, (f.r or 1.5) * HS * (1 + u * 3.2) * 1.2, 1 - 0.3 * (1 - u) * min(1, u * 9))
+		orb(v.p, f.x + (f.vx or 0) * k, f.h + f.t * 7, f.y + (f.vy or 0) * k, (f.r or 1.5) * HS * (1 + u * 3.2) * 0.75, 1 - 0.13 * (1 - u) * min(1, u * 9)) -- (faint and small: a ball of smoke has a hard edge here)
 	end
 	function draw.spark(f, v)
 		if not v.p then v.p = take("ball", M.Neon, Color3.new(1, 0.8, 0.4)) end
@@ -8015,7 +8291,7 @@ return function(G)
 			local key = g.state .. (k * 100)
 			if c.key ~= key then
 				c.key = key
-				for i, w in c.w do w.Color = col; w.Transparency = 1 - min(0.6, (i <= SLICES * 2 and 0.07 or 0.12) * k * 3) end
+				for i, w in c.w do w.Color = col; w.Transparency = 1 - min(0.6, (i <= SLICES * 2 and 0.07 or 0.12) * k * (G.focusT > 0 and 3 or 1.1)) end -- (neon glows: out of focus, several cones together painted the whole street their colour)
 			end
 			if fresh or (coneTurn + slot) % 3 == 0 then coneShape(c, g) end -- (the rays are cast ten times a second, turn and turn about)
 		end
@@ -8100,7 +8376,7 @@ return function(G)
 					local o = steam[n]
 					if not o then o = take("ball", M.SmoothPlastic, STEAM); steam[n] = o end
 					local u = (G.time * 0.3 + j / 6 + vt.f * 60) % 1
-					orb(o, (vt.tx + 0.5) * TS + sin(G.time * 0.7 + j * 2 + vt.tx) * u * 11, 3 + u * 74, (vt.ty + 0.5) * TS + cos(G.time * 0.5 + j) * u * 8, (5 + u * 17) * 1.3, 1 - 0.2 * (1 - u) * min(1, u * 6))
+					orb(o, (vt.tx + 0.5) * TS + sin(G.time * 0.7 + j * 2 + vt.tx) * u * 11, 3 + u * 74, (vt.ty + 0.5) * TS + cos(G.time * 0.5 + j) * u * 8, (5 + u * 17) * 0.9, 1 - 0.06 * (1 - u) * min(1, u * 6)) -- (barely there: a ball of steam has a hard edge here)
 				end
 			end
 		end
@@ -8341,7 +8617,7 @@ local function decode(s, n) -- base64 text to a buffer of n bytes
 	return out
 end
 
-local function build(AssetService, data, name, info)
+local function build(AssetService, data, name, info, pass)
 	local text = {}
 	for i = 1, info.chunks do text[i] = require(data[name .. "_" .. i]) end
 	local buf = decode(table.concat(text), info.bytes)
@@ -8356,40 +8632,64 @@ local function build(AssetService, data, name, info)
 		buffer.writeu8(px, i * 4 + 2, buffer.readu8(buf, at + 2)); buffer.writeu8(px, i * 4 + 3, 255)
 	end
 	img:WritePixelsBuffer(Vector2.new(0, 0), Vector2.new(T, T), px)
+	-- The engine allows only a few editable meshes at once, far fewer than the guns have parts: so a gun's body, slide and
+	-- magazine are made as one mesh (first, for every gun), and only what must stand apart, a silencer or a pump, as another.
 	local parts = {}
+	local groups = { {} }
 	for _, L in info.parts do
-		local b = L.box
-		local nv, at = L.nv, L.at
-		local nAt, uAt = at + nv * 6, at + nv * 9
-		local iAt = uAt + nv * 4
-		local em = AssetService:CreateEditableMesh()
-		local vs, ns, us = table.create(nv), table.create(nv), table.create(nv)
-		for i = 0, nv - 1 do
-			local x = (buffer.readu16(buf, at + i * 6) / 65535 - 0.5) * b[4]
-			local y = (buffer.readu16(buf, at + i * 6 + 2) / 65535 - 0.5) * b[5]
-			local z = (buffer.readu16(buf, at + i * 6 + 4) / 65535 - 0.5) * b[6]
-			vs[i + 1] = em:AddVertex(Vector3.new(z, y, -x))
-			local n = Vector3.new(buffer.readi8(buf, nAt + i * 3 + 2), buffer.readi8(buf, nAt + i * 3 + 1), -buffer.readi8(buf, nAt + i * 3))
-			ns[i + 1] = em:AddNormal(n.Magnitude > 0 and n.Unit or Vector3.new(0, 1, 0))
-			us[i + 1] = em:AddUV(Vector2.new(buffer.readu16(buf, uAt + i * 4) / 65535, buffer.readu16(buf, uAt + i * 4 + 2) / 65535))
-		end
-		for f = 0, L.ni // 3 - 1 do
-			local i0 = buffer.readu16(buf, iAt + f * 6) + 1
-			local i1 = buffer.readu16(buf, iAt + f * 6 + 2) + 1
-			local i2 = buffer.readu16(buf, iAt + f * 6 + 4) + 1
-			if i0 ~= i1 and i1 ~= i2 and i0 ~= i2 then
-				local face = em:AddTriangle(vs[i0], vs[i1], vs[i2])
-				em:SetFaceNormals(face, { ns[i0], ns[i1], ns[i2] })
-				em:SetFaceUVs(face, { us[i0], us[i1], us[i2] })
+		if L.name == "sil" or L.name == "pump" then groups[#groups + 1] = { L } else table.insert(groups[1], L) end
+	end
+	for gi, grp in groups do
+		if (gi == 1) == (pass == 1) and #grp > 0 then
+			local em = AssetService:CreateEditableMesh()
+			for _ = 1, (gi == 1 and 12 or 2) do
+				if em then break end
+				task.wait(0.25); em = AssetService:CreateEditableMesh()
 			end
+			if not em then error("no editable mesh to be had") end
+			-- the box round all of them, in the part's own axes (x across, y up, z along)
+			local lo, hi = Vector3.new(1e9, 1e9, 1e9), Vector3.new(-1e9, -1e9, -1e9)
+			for _, L in grp do
+				local b = L.box
+				local c, h = Vector3.new(b[3] + b[6] / 2, b[2] + b[5] / 2, -(b[1] + b[4] / 2)), Vector3.new(b[6], b[5], b[4]) / 2
+				lo = lo:Min(c - h); hi = hi:Max(c + h)
+			end
+			local centre, size = (lo + hi) / 2, hi - lo
+			for _, L in grp do
+				local b = L.box
+				local off = Vector3.new(b[3] + b[6] / 2, b[2] + b[5] / 2, -(b[1] + b[4] / 2)) - centre
+				local nv, at = L.nv, L.at
+				local nAt, uAt = at + nv * 6, at + nv * 9
+				local iAt = uAt + nv * 4
+				local vs, ns, us = table.create(nv), table.create(nv), table.create(nv)
+				for i = 0, nv - 1 do
+					local x = (buffer.readu16(buf, at + i * 6) / 65535 - 0.5) * b[4]
+					local y = (buffer.readu16(buf, at + i * 6 + 2) / 65535 - 0.5) * b[5]
+					local z = (buffer.readu16(buf, at + i * 6 + 4) / 65535 - 0.5) * b[6]
+					vs[i + 1] = em:AddVertex(Vector3.new(z, y, -x) + off)
+					local n = Vector3.new(buffer.readi8(buf, nAt + i * 3 + 2), buffer.readi8(buf, nAt + i * 3 + 1), -buffer.readi8(buf, nAt + i * 3))
+					ns[i + 1] = em:AddNormal(n.Magnitude > 0 and n.Unit or Vector3.new(0, 1, 0))
+					us[i + 1] = em:AddUV(Vector2.new(buffer.readu16(buf, uAt + i * 4) / 65535, buffer.readu16(buf, uAt + i * 4 + 2) / 65535))
+				end
+				for f = 0, L.ni // 3 - 1 do
+					local i0 = buffer.readu16(buf, iAt + f * 6) + 1
+					local i1 = buffer.readu16(buf, iAt + f * 6 + 2) + 1
+					local i2 = buffer.readu16(buf, iAt + f * 6 + 4) + 1
+					if i0 ~= i1 and i1 ~= i2 and i0 ~= i2 then
+						local face = em:AddTriangle(vs[i0], vs[i1], vs[i2])
+						em:SetFaceNormals(face, { ns[i0], ns[i1], ns[i2] })
+						em:SetFaceUVs(face, { us[i0], us[i1], us[i2] })
+					end
+				end
+			end
+			local mp = AssetService:CreateMeshPartAsync(Content.fromObject(em))
+			mp.TextureContent = Content.fromObject(img)
+			mp.Anchored = true; mp.CanCollide = false; mp.CanQuery = false; mp.CanTouch = false; mp.CastShadow = false
+			local name = gi == 1 and "body" or grp[1].name
+			mp.Material = Enum.Material.SmoothPlastic; mp.Color = Color3.new(1, 1, 1); mp.Name = name
+			parts[#parts + 1] = { name = name, template = mp, size = size, centre = centre }
+			task.wait()
 		end
-		local mp = AssetService:CreateMeshPartAsync(Content.fromObject(em))
-		mp.TextureContent = Content.fromObject(img)
-		mp.Anchored = true; mp.CanCollide = false; mp.CanQuery = false; mp.CanTouch = false; mp.CastShadow = false
-		mp.Material = Enum.Material.SmoothPlastic; mp.Color = Color3.new(1, 1, 1); mp.Name = L.name
-		parts[#parts + 1] = { name = L.name, template = mp,
-			size = Vector3.new(b[6], b[5], b[4]), centre = Vector3.new(b[3] + b[6] / 2, b[2] + b[5] / 2, -(b[1] + b[4] / 2)) }
-		task.wait()
 	end
 	return parts
 end
@@ -8403,8 +8703,15 @@ function GM.start()
 			if not folder then error("no GunData") end
 			local info = require(folder)
 			data_tex = info.tex
-			for _, name in { "pistol", "smg", "shotgun", "rifle" } do
-				if info[name] then GM.ready[name] = build(AssetService, folder, name, info[name]) end
+			for pass = 1, 2 do
+				for _, name in { "pistol", "smg", "shotgun", "rifle" } do
+					if info[name] and (pass == 1 or GM.ready[name]) then -- (one gun failing leaves the others alone)
+						local good, res = pcall(build, AssetService, folder, name, info[name], pass)
+						if good and pass == 1 then GM.ready[name] = res
+						elseif good then for _, m in res do table.insert(GM.ready[name], m) end
+						else GM.failed = tostring(res); if warn then warn("[Tsubaki] " .. name .. (pass == 1 and " model not built, using the block gun: " or " is without its silencer or pump: ") .. GM.failed) end end
+					end
+				end
 			end
 		end)
 		if not ok then GM.failed = tostring(err); if warn then warn("[Tsubaki] gun models not built, using the block guns: " .. GM.failed) end end
@@ -8747,7 +9054,7 @@ return function(G, gui)
 	end
 	local world = hang(0, 0, 0, 0); world.Size = UDim2.fromScale(1, 1) -- marks over people and places, under the instruments
 	local WP = Ui.pool(world)
-	local TL, TR, TM = hang(0, 0, 0, 0), hang(1, -1024, 0, 0), hang(0.5, -512, 0, 0)
+	local TL, TR, TM = hang(0, 0, 0, 40), hang(1, -1024, 0, 0), hang(0.5, -512, 0, 0)
 	local BL, BR, BM = hang(0, 0, 1, -640), hang(1, -1024, 1, -640), hang(0.5, -512, 1, -640)
 	local MID = hang(0.5, -512, 0.5, -320)
 	local MP = Ui.pool(MID)
@@ -9069,7 +9376,7 @@ return function(G, gui)
 		local hurt = p.hurtT * 2
 		local cast = max(0, 1 - (t - (G.magic.castAt or -10)) * 2.4)
 		if hurt > 0 then pulse(min(0.85, hurt * 0.6), pulseCol) elseif cast > 0 and G.magic.castCol then pulse(cast * cast * 0.5, arr(G.magic.castCol)) else pulse(0) end
-		danger(min(0.8, max(p.hurtT * 0.85, hot and 0.26 + sin(t * 6) * 0.08 or 0, (p.hp < 30 and not p.dead) and 0.3 or 0)))
+		danger(min(0.32, max(p.hurtT * 0.45, hot and 0.07 + sin(t * 6) * 0.03 or 0, (p.hp < 30 and not p.dead) and 0.18 or 0)))
 		local fo = focus and clamp(min(G.focusT * 2, ((G.focusMax or 7) - G.focusT) * 5), 0, 1) or 0
 		if fo > 0 then
 			local wave = 1 - ((t * 0.36) % 1) * 1.25
@@ -9549,7 +9856,7 @@ return function(G, gui)
 		"E  talk · drive · buy · rest        X  focus (see through walls, tag with your sights)",
 		"Z T G B Y  or  6–0  tattoo spells        U  first person",
 		"M  map        J  journal        Tab  next contract        Backspace  give up a job",
-		"K  save        O  tutorial on/off        I  skip a lesson        P  pause",
+		"K  save        O  tutorial on/off        I  skip a lesson        P  pause        [ ]  mouse speed",
 	}, "\n")
 
 	-- ------------------------------------------------------------ title
@@ -9794,6 +10101,7 @@ return function(G)
 	local TORSO = { UpperTorso = true, LowerTorso = true, Torso = true, LeftUpperArm = true, LeftLowerArm = true, RightUpperArm = true, RightLowerArm = true, ["Left Arm"] = true, ["Right Arm"] = true }
 	local LEGS = { LeftUpperLeg = true, LeftLowerLeg = true, RightUpperLeg = true, RightLowerLeg = true, ["Left Leg"] = true, ["Right Leg"] = true }
 	local FEET = { LeftFoot = true, RightFoot = true }
+	local JOINTS = { Waist = true, Neck = true, RightShoulder = true, RightElbow = true, LeftShoulder = true, LeftElbow = true, RightHip = true, RightKnee = true, LeftHip = true, LeftKnee = true }
 
 	local function animsOf(model)
 		local a = model and model:FindFirstChild("Animate")
@@ -9884,16 +10192,93 @@ return function(G)
 			a.up = root.Position.Y - (m:GetBoundingBox().Position.Y - size.Y / 2)
 			local arm = m:FindFirstChild("RightUpperArm")
 			a.shoulder = arm and arm:FindFirstChild("RightShoulder")
+			if a.shoulder and not a.shoulder:IsA("Motor6D") then a.shoulder = nil end -- (newer bodies are jointed with something whose C0 cannot be set)
 			a.c0 = a.shoulder and a.shoulder.C0
+			a.joints, a.pose, a.wrote, a.w = {}, {}, {}, {}
+			for _, d in m:GetDescendants() do
+				if JOINTS[d.Name] and (d:IsA("Motor6D") or d:IsA("AnimationConstraint")) then a.joints[d.Name] = d end
+			end
+			a.rigged = next(a.joints) ~= nil
+			do -- holding a gun out: Roblox's own tool-holding pose, over the walk
+				local an = Instance.new("Animation"); an.AnimationId = "rbxassetid://507768375"
+				local ok, t = pcall(function() return animator:LoadAnimation(an) end)
+				if ok and t then t.Priority = Enum.AnimationPriority.Action; t.Looped = true; a.tool = t end
+			end
 			for name, id in anims do
 				local an = Instance.new("Animation"); an.AnimationId = id
 				local ok, t = pcall(function() return animator:LoadAnimation(an) end)
 				if ok then a.tracks[name] = t end
 			end
 		end
-		a.fit = nil; a.x = nil; a.playing = nil; a.raise = nil
+		table.clear(a.pose); table.clear(a.w); a.deadT = nil
+		a.fit = nil; a.x = nil; a.playing = nil; a.raise = nil; if a.tool and a.out then a.tool:Stop(0) end; a.out = nil
 		return a
 	end
+	-- What a person is doing, laid over Roblox's idle, walk and run (see Avatar, which does the same for the player):
+	-- a gun brought up in both hands and kicking as it fires, hands thrown up as they run for it, doubled over when a
+	-- spell has thrown them, and limp once they are down.
+	local ANG = CFrame.Angles
+	local function arm(el, yaw) return ANG(0, yaw or 0, 0) * ANG(el, 0, 0) end
+	local function posed(a, e, dead, dt, raise)
+		local pose, w = a.pose, a.w
+		table.clear(pose)
+		local function toward(name, target, rate) local v = w[name] or 0; v += (target - v) * math.min(1, dt * rate); w[name] = v; return v end
+		local aimW = toward("aim", (not dead and raise > 1) and 1 or 0, 9)
+		local readyW = toward("ready", (not dead and raise > 0.1 and raise <= 1) and 1 or 0, 7)
+		local fleeW = toward("flee", (not dead and e.state == "flee") and 1 or 0, 6)
+		local stunW = toward("stun", (not dead and (e.stunT or 0) > 0) and 1 or 0, 10)
+		local deadW = dead and math.min(1, (a.deadT or 1) * 2.5) or 0
+		local shot = G.time - (e.shotAt or -9)
+		local kick = (shot >= 0 and shot < 0.3) and 0.5 * math.exp(-shot * 16) or 0
+		local seed = (e.seed or 0) * 7.3 % 1
+		if readyW > 0.01 then
+			pose.RightShoulder = { arm(0.95, 0.25), readyW }; pose.RightElbow = { ANG(0.55, 0, 0), readyW }
+			pose.LeftShoulder = { arm(1.0, -0.75), readyW }; pose.LeftElbow = { ANG(0.7, 0, 0), readyW }
+		end
+		if aimW > 0.01 then
+			local up, k = math.pi / 2 + kick * 0.6, math.max(aimW, readyW)
+			pose.RightShoulder = { arm(up, 0.12), k }; pose.RightElbow = { ANG(0.06 + kick * 0.4, 0, 0), aimW }
+			pose.LeftShoulder = { arm(up - 0.08, -0.62), k }; pose.LeftElbow = { ANG(0.5, 0, 0), aimW }
+			pose.Waist = { ANG(-0.12 * aimW + kick * 0.25, 0.18 * aimW, 0), 1, true } -- leaning into it, a shoulder forward
+		end
+		if fleeW > 0.01 then
+			local fl = math.sin(G.time * 11 + seed * 6) * 0.35
+			pose.RightShoulder = { arm(2.7 + fl, 0.25), fleeW }; pose.LeftShoulder = { arm(2.7 - fl, -0.25), fleeW }
+			pose.RightElbow = { ANG(0.5, 0, 0), fleeW }; pose.LeftElbow = { ANG(0.5, 0, 0), fleeW }
+			pose.Waist = { ANG(-0.25 * fleeW, 0, 0), 1, true }
+		end
+		if stunW > 0.01 then
+			pose.Waist = { ANG(-0.75 * stunW, 0, 0), 1, true }; pose.Neck = { ANG(-0.4 * stunW, 0, 0), 1, true }
+			pose.RightShoulder = { arm(0.3, 0.2), stunW }; pose.LeftShoulder = { arm(0.3, -0.2), stunW }
+			pose.RightHip = { ANG(0.5 * stunW, 0, 0), 1, true }; pose.LeftHip = { ANG(0.5 * stunW, 0, 0), 1, true }
+			pose.RightKnee = { ANG(-0.8 * stunW, 0, 0), 1, true }; pose.LeftKnee = { ANG(-0.8 * stunW, 0, 0), 1, true }
+		end
+		if deadW > 0.01 then -- no two lie quite alike
+			pose.RightShoulder = { ANG(0.4 * seed, 0, 0.7 + seed * 0.9), deadW }; pose.LeftShoulder = { ANG(0, 0, -1.5 + seed * 0.8), deadW }
+			pose.RightElbow = { ANG(0.9 * seed, 0, 0), deadW }; pose.LeftElbow = { ANG(0.8 - 0.8 * seed, 0, 0), deadW }
+			pose.RightHip = { ANG(0.5 * seed, 0, 0.2), deadW }; pose.LeftHip = { ANG(0.1, 0, -0.15 - 0.3 * seed), deadW }
+			pose.RightKnee = { ANG(-1.0 * seed, 0, 0), deadW }; pose.LeftKnee = { ANG(-0.7 + 0.7 * seed, 0, 0), deadW }
+			pose.Neck = { ANG(0, (seed - 0.5) * 1.6, 0), deadW }
+		end
+	end
+	pcall(function()
+		game:GetService("RunService").PreSimulation:Connect(function()
+			for _, a in live do
+				if a.rigged then
+					for name, j in a.joints do
+						local want = a.pose[name]
+						if want then
+							local base = j.Transform
+							local was = a.wrote[name]
+							if was and base == was[2] then base = was[1] end
+							local out = want[3] and base * want[1] or base:Lerp(want[1], want[2])
+							j.Transform = out; a.wrote[name] = { base, out }
+						else a.wrote[name] = nil end
+					end
+				end
+			end
+		end)
+	end)
 	local function play(a, name, speed)
 		local t = a.tracks[name] or a.tracks.idle
 		if a.playing ~= t then
@@ -9912,10 +10297,15 @@ return function(G)
 		a.stamp = stamp
 		if a.fit ~= fit then a.fit = fit; dress(a, e, fit) end
 		local ang = e.ang or 0
-		if dead then
-			a.model:PivotTo(Draw.at(e.x, 0, e.y, ang) * CFrame.new(0, a.root.Size.Z / 2 + 0.25, 0) * CFrame.Angles(-math.pi / 2, 0, 0))
+		if dead then -- they go over, quickening, and settle with a small bounce
+			a.deadT = (a.deadT or (a.x and 0 or 1)) + dt -- (somebody first seen dead is lying there already)
+			local k = math.min(1, a.deadT / 0.45); k = k * k
+			local lift = a.deadT < 0.75 and math.max(0, math.sin((a.deadT - 0.45) / 0.3 * math.pi)) * 0.25 or 0
+			local low = a.root.Size.Z / 2 + 0.25
+			a.model:PivotTo(Draw.at(e.x, 0, e.y, ang) * CFrame.new(0, a.up + (low - a.up) * k + lift, 0) * CFrame.Angles(-math.pi / 2 * k, 0, 0))
 			play(a, "idle", 0)
 		else
+			a.deadT = nil
 			a.model:PivotTo(Draw.at(e.x, 0, e.y, ang) * CFrame.new(0, a.up, 0))
 			local v = 0
 			if a.x and dt > 0 then v = math.sqrt((e.x - a.x) ^ 2 + (e.y - a.y) ^ 2) * S / dt end
@@ -9928,7 +10318,9 @@ return function(G)
 		end
 		a.x, a.y = e.x, e.y
 		raise = dead and 0 or (raise or 0)
-		if a.shoulder and a.raise ~= raise then a.raise = raise; a.shoulder.C0 = a.c0 * CFrame.Angles(raise, 0, 0) end
+		if a.rigged then posed(a, e, dead, dt, raise)
+		elseif a.tool and not a.shoulder then local out = raise > 0.5; if out ~= a.out then a.out = out; if out then a.tool:Play(0.15) else a.tool:Stop(0.2) end end end
+		if not a.rigged and a.shoulder and a.raise ~= raise then a.raise = raise; local sh, c0 = a.shoulder, a.c0; if not pcall(function() sh.C0 = c0 * CFrame.Angles(raise, 0, 0) end) then a.shoulder = nil end end
 		local dir = Vector3.new(math.cos(ang), 0, math.sin(ang))
 		local at = a.hand and a.hand.Position or (a.root.Position + dir)
 		return CFrame.lookAt(at, at + dir)
@@ -11063,7 +11455,7 @@ local S = Draw.S
 return function(G)
 	local LOOK = {
 		-- the night: what reaches a surface with no lamp near it (gl.js: sky 0.032,0.043,0.070 + moon 0.056,0.072,0.118, then the grade lifts it)
-		ambient = Color3.new(0.16, 0.18, 0.26), outdoor = Color3.new(0.13, 0.15, 0.24), brightness = 0.4,
+		ambient = Color3.new(0.46, 0.50, 0.66), outdoor = Color3.new(0.42, 0.47, 0.66), brightness = 1.1, -- (lifted well above the original's: Roblox's night is far blacker on a screen)
 		moonTint = Color3.new(0.34, 0.42, 0.66),
 		flash = Color3.new(0.5, 0.56, 0.75),         -- lightning, added to everything (uFlash)
 		-- the air. The original fogs to the sky's horizon colour as exp(-(d/820)^1.6): most of the way there at 200 studs,
@@ -11879,7 +12271,7 @@ function Ui.canvas(gui, name, order)
 		local vp = cam.ViewportSize
 		if vp.X ~= vx or vp.Y ~= vy then
 			vx, vy = vp.X, vp.Y
-			K = math.max(0.1, math.min(vy / 640, vx / 1024))
+			K = math.max(0.1, math.min(vy / 500, vx / 800)) -- (drawn a quarter larger than the original's, to be read in a small window)
 			W, H = vx / K, vy / K
 			scale.Scale = K; root.Size = UDim2.fromOffset(W, H)
 		end
@@ -12514,6 +12906,24 @@ return W
           </Properties>
         </Item>
       </Item>
+    </Item>
+  </Item>
+  <Item class="TextChatService" referent="63">
+    <Properties>
+      <string name="Name">TextChatService</string>
+      <token name="ChatVersion">1</token>
+    </Properties>
+    <Item class="ChatInputBarConfiguration" referent="64">
+      <Properties>
+        <string name="Name">ChatInputBarConfiguration</string>
+        <bool name="Enabled">false</bool>
+      </Properties>
+    </Item>
+    <Item class="ChatWindowConfiguration" referent="65">
+      <Properties>
+        <string name="Name">ChatWindowConfiguration</string>
+        <bool name="Enabled">false</bool>
+      </Properties>
     </Item>
   </Item>
 </roblox>

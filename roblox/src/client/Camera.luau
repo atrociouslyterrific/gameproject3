@@ -137,8 +137,9 @@ return function(G)
 				ox, oy = p.x - p.climb.dx / l * 4, p.y - p.climb.dy / l * 4
 			end
 		else
-			local side, want = (car or p.dead) and 0 or (G.aiming and 7 or 5), car and 95 or p.dead and 70 or G.aiming and 24 or 46
-			local px, ph, py = p.x + rx * side, (car and 20 or eye + 3), p.y + ry * side
+			local av = G.avatar and G.avatar.active -- (a Roblox avatar is broad: seen from further off and further over, so it never hides the sights)
+			local side, want = (car or p.dead) and 0 or (G.aiming and (av and 11 or 7) or (av and 9 or 5)), car and 95 or p.dead and 70 or G.aiming and (av and 38 or 24) or (av and 54 or 46)
+			local px, ph, py = p.x + rx * side, (car and 20 or eye + (av and (G.aiming and 2 or 8) or 3)), p.y + ry * side
 			if not G.free(px, py, 2) and not car then px, py = p.x, p.y end -- (never put the pivot inside a wall)
 			-- back from the pivot until something is in the way
 			local ground = G.rayDistS(px, py, ph, yaw + math.pi, -sp / math.max(0.2, cp), want * cp + 4)

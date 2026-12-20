@@ -20,13 +20,20 @@ local loading = Instance.new("TextLabel")
 loading.Size = UDim2.fromScale(1, 1); loading.BackgroundColor3 = Color3.fromRGB(8, 9, 13); loading.TextColor3 = Color3.fromRGB(217, 178, 95); loading.Font = Enum.Font.GothamBold; loading.TextSize = 22; loading.ZIndex = 50
 loading.Text = "椿  building Kagerō City…"; loading.Parent = gui
 task.spawn(function() -- Roblox's own furniture is not wanted: there is no avatar, no backpack, no leaderboard
-	for _ = 1, 20 do
+	for try = 1, 20 do
 		local ok = pcall(function()
-			for _, t in { Enum.CoreGuiType.PlayerList, Enum.CoreGuiType.Backpack, Enum.CoreGuiType.Health, Enum.CoreGuiType.EmotesMenu } do StarterGui:SetCoreGuiEnabled(t, false) end
+			for _, t in { Enum.CoreGuiType.PlayerList, Enum.CoreGuiType.Backpack, Enum.CoreGuiType.Health, Enum.CoreGuiType.EmotesMenu, Enum.CoreGuiType.Chat } do StarterGui:SetCoreGuiEnabled(t, false) end
 		end)
-		if ok then break end
+		pcall(function() StarterGui:SetCore("ChatActive", false) end)
+		if ok and try > 6 then break end -- (said several times over: the chat window comes up late)
 		task.wait(0.5)
 	end
+end)
+task.spawn(pcall, function() -- nor its chat window: the game is played alone
+	local tcs = game:GetService("TextChatService")
+	local w, b = tcs:WaitForChild("ChatWindowConfiguration", 5), tcs:WaitForChild("ChatInputBarConfiguration", 5)
+	if w then w.Enabled = false end
+	if b then b.Enabled = false end
 end)
 Lighting.FogColor = Color3.fromRGB(14, 17, 30); Lighting.FogStart = 250; Lighting.FogEnd = 1500
 
@@ -39,6 +46,7 @@ local Figures = require(script.Figures)(G)
 local SpellFx = require(script.SpellFx)(G)
 local Cars = require(script.CarView)(G)
 local Cam = require(script.Camera)(G)
+if Avatar.setCamera then Avatar.setCamera(Cam) end
 local Fx = require(script.Fx)(G)
 local Sky = require(script.Sky)(G)
 local Hud = require(script.Hud)(G, gui)
@@ -54,7 +62,8 @@ G.saveHook = function(slot, d)
 end
 
 local keys, mouseDown, crouch, jumpQ, coinAt = {}, false, false, false, nil
-local function clearInput() table.clear(keys); mouseDown = false; jumpQ = false; coinAt = nil; G.aiming = false; G.coinPreview = nil end
+local clearMore
+local function clearInput() table.clear(keys); mouseDown = false; jumpQ = false; coinAt = nil; G.aiming = false; G.coinPreview = nil; if clearMore then clearMore() end end
 local function reading() return G.showMap or G.showLog end
 local function ahead() local p = G.player; return { x = p.x + math.cos(G.cam.yaw) * 300, y = p.y + math.sin(G.cam.yaw) * 300 } end
 local function page(which) -- the map, the journal, or neither
@@ -62,6 +71,38 @@ local function page(which) -- the map, the journal, or neither
 	clearInput()
 	if which == "map" then Menus.map() elseif which == "log" then Menus.journal() else Menus.close() end
 end
+
+-- Two things that make her hands feel quicker. A cut turns her to whoever is close and near the middle of the view, and she
+-- keeps facing them for a moment, so a blade need not be lined up like a gun. And a click or a V that comes a little too
+-- soon — while the last cut or shot is still finishing — is remembered and made the moment she is free.
+local lock, lockT, wantAtk, wantMelee = nil, 0, nil, nil
+local function cutAt()
+	local p = G.player
+	local yaw, best, bestD = G.cam.yaw, nil, 0.8
+	for _, n in G.npcs do
+		if not n.dead and not n.gone then
+			local dx, dy = n.x - p.x, n.y - p.y
+			local d = math.sqrt(dx * dx + dy * dy)
+			if d > 1 and d < 62 and math.abs((n.z or 0) - (p.z or 0)) < 20 then
+				local off = math.abs((math.atan2(dy, dx) - yaw + math.pi) % (2 * math.pi) - math.pi)
+				if off < bestD then best, bestD = n, off end
+			end
+		end
+	end
+	if best then lock = best; lockT = 0.3; p.ang = math.atan2(best.y - p.y, best.x - p.x) end
+end
+local function ready() local p = G.player; return p.cd <= 0 and p.reloadT <= 0 and not (p.dead or p.car or p.climb or p.leap) end
+local function attack()
+	local p = G.player
+	if not ready() and p.armed then wantAtk = os.clock(); return end
+	if p.armed and G.WEAPONS[p.cur].melee then cutAt() end
+	local a = ahead(); G.actAttack(a.x, a.y, true)
+end
+local function melee()
+	if not ready() then wantMelee = os.clock(); return end
+	cutAt(); G.actMelee()
+end
+clearMore = function() lock = nil; lockT = 0; wantAtk = nil; wantMelee = nil end
 
 local showTitle
 local function resume() clearInput(); Menus.close(); state = "play" end
@@ -134,11 +175,14 @@ local function keyDown(code)
 		if G.canThrow() then coinAt = 0 else local a = G.aimPoint(); G.actCoin(a.x, a.y) end
 	elseif code == K.R then G.actReload()
 	elseif code == K.Space then jumpQ = true
-	elseif code == K.V then G.actMelee()
+	elseif code == K.V then melee()
 	elseif code == K.C then crouch = not crouch
 	elseif code == K.X then G.actFocus()
 	elseif code == K.H then G.actHolster()
 	elseif code == K.U then G.toggleView()
+	elseif code == K.LeftBracket or code == K.RightBracket then -- how fast the mouse turns her
+		Cam.sens = math.clamp(Cam.sens * (code == K.RightBracket and 1.2 or 1 / 1.2), 0.0042 * 0.2, 0.0042 * 5)
+		G.msg(string.format("Mouse speed %d%%", math.floor(Cam.sens / 0.0042 * 100 + 0.5)), 1.5)
 	elseif code == K.I then G.tutorialSkip()
 	elseif code == K.O then G.tutorialToggle()
 	elseif SLOT[code] then G.actSwitch(SLOT[code])
@@ -158,7 +202,7 @@ UserInputService.InputBegan:Connect(function(input, typing)
 		keyDown(input.KeyCode)
 	elseif state == "play" and not reading() then
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			local a = ahead(); mouseDown = true; G.actAttack(a.x, a.y, true)
+			mouseDown = true; attack()
 		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then G.aiming = true end
 	end
 end)
@@ -172,7 +216,7 @@ UserInputService.InputChanged:Connect(function(input)
 		G.actSwitch(input.Position.Z < 0 and "next" or "prev")
 	end
 end)
-UserInputService.WindowFocusReleased:Connect(function() if state == "play" then pause() else clearInput() end end)
+UserInputService.WindowFocusReleased:Connect(function() if G.touring then return end; if state == "play" then pause() else clearInput() end end)
 
 -- ---------------------------------------------------------------- every frame
 local inp = { mx = 0, my = 0, sneak = false, run = false, drop = false, brake = false, jump = false, climb = false, fire = false, aimX = 0, aimY = 0, hold = false }
@@ -193,6 +237,15 @@ local function frame(dt)
 		local yaw = Cam.yaw
 		local cy, sy, a = math.cos(yaw), math.sin(yaw), ahead()
 		G.cam.yaw = yaw
+		if wantAtk and os.clock() - wantAtk > 0.4 then wantAtk = nil end
+		if wantMelee and os.clock() - wantMelee > 0.4 then wantMelee = nil end
+		if (wantAtk or wantMelee) and ready() then
+			if wantMelee then wantMelee = nil; wantAtk = nil; melee() else wantAtk = nil; attack() end
+		end
+		if lockT > 0 then
+			lockT -= dt
+			if lock and not lock.gone and lockT > 0 then a = { x = lock.x, y = lock.y } else lock = nil; lockT = 0 end
+		end
 		-- on foot W is "away from the camera"; in a car W is the accelerator and A/D steer
 		inp.mx = p.car and s or cy * f - sy * s; inp.my = p.car and -f or sy * f + cy * s
 		inp.sneak = crouch; inp.run = run; inp.drop = run; inp.brake = keys[K.Space] == true; inp.jump = jumpQ; inp.climb = keys[K.Space] == true
@@ -248,3 +301,10 @@ Hud.show(false)
 loading:Destroy()
 showTitle()
 RunService:BindToRenderStep("Tsubaki", Enum.RenderPriority.Camera.Value + 1, frame)
+do -- a scripted play-through, for looking the game over in Studio: only there, and only in the test place, which alone carries it
+	local auto = script:FindFirstChild("AutoPlay")
+	if auto and RunService:IsStudio() then
+		task.spawn(require(auto), { G = G, Cam = Cam, start = start, keyDown = keyDown, keyUp = keyUp, attack = attack,
+			fire = function(v) mouseDown = v end, state = function() return state end })
+	end
+end

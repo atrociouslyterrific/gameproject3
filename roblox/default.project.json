@@ -5,20 +5,30 @@
     "ReplicatedStorage": {
       "Tsubaki": {
         "$className": "Folder",
-        "Sim": { "$path": "src/shared/Sim" }
+        "Sim": {
+          "$path": "src/shared/Sim"
+        }
       }
     },
     "ServerScriptService": {
-      "TsubakiServer": { "$path": "src/server" }
+      "TsubakiServer": {
+        "$path": "src/server"
+      }
     },
     "StarterPlayer": {
-      "$properties": { "EnableMouseLockOption": false },
+      "$properties": {
+        "EnableMouseLockOption": false
+      },
       "StarterPlayerScripts": {
-        "TsubakiClient": { "$path": "src/client" }
+        "TsubakiClient": {
+          "$path": "src/client"
+        }
       }
     },
     "Players": {
-      "$properties": { "CharacterAutoLoads": true }
+      "$properties": {
+        "CharacterAutoLoads": true
+      }
     },
     "Lighting": {
       "$properties": {
@@ -26,15 +36,43 @@
         "ClockTime": 0,
         "Brightness": 0.4,
         "GlobalShadows": true,
-        "Ambient": [0.16, 0.18, 0.26],
-        "OutdoorAmbient": [0.13, 0.15, 0.24],
+        "Ambient": [
+          0.16,
+          0.18,
+          0.26
+        ],
+        "OutdoorAmbient": [
+          0.13,
+          0.15,
+          0.24
+        ],
         "EnvironmentDiffuseScale": 0.25,
         "EnvironmentSpecularScale": 0.6,
-        "ExposureCompensation": 0.35
+        "ExposureCompensation": 0.9
       }
     },
     "SoundService": {
-      "$properties": { "RespectFilteringEnabled": true }
+      "$properties": {
+        "RespectFilteringEnabled": true
+      }
+    },
+    "TextChatService": {
+      "$className": "TextChatService",
+      "ChatWindowConfiguration": {
+        "$className": "ChatWindowConfiguration",
+        "$properties": {
+          "Enabled": false
+        }
+      },
+      "ChatInputBarConfiguration": {
+        "$className": "ChatInputBarConfiguration",
+        "$properties": {
+          "Enabled": false
+        }
+      },
+      "$properties": {
+        "ChatVersion": "TextChatService"
+      }
     }
   }
 }

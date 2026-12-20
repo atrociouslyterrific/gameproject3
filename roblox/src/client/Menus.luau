@@ -50,7 +50,7 @@ return function(G, gui)
 		"E  talk · drive · buy · rest        X  focus (see through walls, tag with your sights)",
 		"Z T G B Y  or  6–0  tattoo spells        U  first person",
 		"M  map        J  journal        Tab  next contract        Backspace  give up a job",
-		"K  save        O  tutorial on/off        I  skip a lesson        P  pause",
+		"K  save        O  tutorial on/off        I  skip a lesson        P  pause        [ ]  mouse speed",
 	}, "\n")
 
 	-- ------------------------------------------------------------ title
