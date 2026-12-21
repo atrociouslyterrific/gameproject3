@@ -72,7 +72,7 @@ return function(G)
 
 	function G.resetWorld()
 		local s = G.pois.safehouse
-		G.time = 0; G.fx = {}; G.marks = {}; G.coins = {}; G.coinPreview = nil; G.messages = {}; G.banner = nil; G.heat = 0
+		G.time = 0; G.fx = {}; G.marks = {}; G.coins = {}; G.coinPreview = nil; G.messages = {}; G.banner = nil; G.heat = 0; G.clearAir()
 		G.hitmark = nil; G.hitstopT = 0 -- (the tick on the crosshair when something is hit, and the instant a blade bites)
 		G.police = { target = { x = s.x, y = s.y }, unseenT = 0, spawnT = 0 }
 		G.stats = { time = 0, alerts = 0, bodies = 0, kills = 0, shots = 0, cops = 0, civs = 0, deaths = 0, earned = 0, maxHeat = 0 }
@@ -481,6 +481,8 @@ return function(G)
 		local job = G.questPrompt()
 		if job ~= "" then return job end
 		if G.nearInk() then return "E  tattoo parlour 彫" end
+		local fx = p.z <= 12 and not p.car and G.nearFixer()
+		if fx then return "E  talk to " .. fx.name .. "  ·  hit list 殺" end
 		if airTarget() then return "V  or blade  —  drop on them 空" end
 		if p.z > 12 then return "" end
 		if p.car then return "E  get out" end
@@ -496,6 +498,7 @@ return function(G)
 		if G.questInteract() then return end
 		if p.car then return G.exitCar() end
 		if G.nearInk() then return G.openInk() end
+		if G.nearFixer() then return G.openFixer() end
 		if dist(p, G.pois.shop) < 64 then return G.openShop() end
 		if dist(p, G.pois.safehouse) < 70 then
 			if G.heat > 0 then return G.msg("Not with the police on your tail.", 2) end

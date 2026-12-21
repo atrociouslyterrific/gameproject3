@@ -17,7 +17,8 @@
     },
     "StarterPlayer": {
       "$properties": {
-        "EnableMouseLockOption": false
+        "EnableMouseLockOption": false,
+        "DevTouchMovementMode": "Scriptable"
       },
       "StarterPlayerScripts": {
         "TsubakiClient": {

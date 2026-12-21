@@ -32,6 +32,7 @@ return function(G, Rig)
 	local function kitFor(id, sil, melee)
 		local key = id .. (sil and "+" or "")
 		local kit = kits[key]
+		if kit and not melee and Weapons.stale(kit, id) then Weapons.scrap(kit); kit = nil end
 		if not kit then
 			-- (a blade does not lie along the line of sight, so it cannot be stretched across it: it is simply made that much bigger)
 			if melee then kit = Weapons.sword(G.WEAPONS[id].range * 0.34, HS * S * 1.3) else kit = Weapons.gun(id, sil, true, true, HS * S) end

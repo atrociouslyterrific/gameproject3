@@ -113,16 +113,23 @@ return function(G)
 		fx("glyph", { x = p.x, y = p.y, h = z, col = t.col, dur = 0.7 })
 		M.castAt = G.time; M.castCol = t.col -- her tattoos light up for a moment in the spell's colour
 		if id == "hebi" then
-			local hit, far = nil, 380
+			-- the fang goes through up to three in a line, and leaves its venom in each: they sicken for four seconds more
+			local line, wall = {}, G.rayDist3(p.x, p.y, h, a, 420)
 			for _, n in G.npcs do
-				if not n.dead then
+				if not n.dead and not n.fixer then
 					local u = (n.x - p.x) * cx + (n.y - p.y) * cy
-					if u > 0 and u < far and abs((n.x - p.x) * cy - (n.y - p.y) * cx) < 13 and G.los3(p.x, p.y, h, n.x, n.y, 20) then far = u; hit = n end
+					if u > 0 and u < wall and abs((n.x - p.x) * cy - (n.y - p.y) * cx) < 14 and G.los3(p.x, p.y, h, n.x, n.y, 20) then line[#line + 1] = { n = n, u = u } end
 				end
 			end
-			if not hit then far = G.rayDist3(p.x, p.y, h, a, 380) end
-			fx("bolt", { x0 = p.x + cx * 10, y0 = p.y + cy * 10, x1 = p.x + cx * far, y1 = p.y + cy * far, h0 = h, h1 = hit and 20 or h, col = t.col, dur = 0.4 })
-			if hit then G.damage(hit, 70) end
+			table.sort(line, function(q, r) return q.u < r.u end)
+			local far = #line >= 3 and line[3].u or wall
+			fx("bolt", { x0 = p.x + cx * 10, y0 = p.y + cy * 10, x1 = p.x + cx * far, y1 = p.y + cy * far, h0 = h, h1 = #line > 0 and 20 or h, col = t.col, dur = 0.5 })
+			for k = 1, math.min(3, #line) do
+				local n = line[k].n
+				fx("venom", { x = n.x, y = n.y, h = 0, col = t.col, dur = 4, who = n })
+				G.damage(n, 70)
+				if not n.dead then n.venom = 4 end
+			end
 			G.noise(p.x, p.y, 60, true)
 		elseif id == "kitsune" then local q = G.aimPoint(260); M.wisp = { x = p.x, y = p.y, tx = q.x, ty = q.y, t = 0, n = 0 }
 		elseif id == "tsuru" then M.feather = 8
@@ -142,6 +149,10 @@ return function(G)
 			p.x += cx * math.max(0, far); p.y += cy * math.max(0, far)
 			fx("dash", { x0 = x0, y0 = y0, x1 = p.x, y1 = p.y, h = z + 18, col = t.col, dur = 0.45 })
 			if victim then G.kill(victim) end
+			for _, n in table.clone(G.npcs) do -- and the claws rake whoever else is standing where she lands
+				if not n.dead and n.kind ~= "civ" and not n.fixer and n ~= victim and dist(n, p) < 52 then G.damage(n, 75, { heavy = true }) end
+			end
+			fx("claw", { x = p.x, y = p.y, h = z, ang = a, col = t.col, dur = 0.45 })
 			p.swingT = 0.18; p.swingAng = a; p.swingArc = 1.2; p.swingR = 40; p.swingAt = G.time; G.sfx.swing()
 		elseif id == "raijin" then
 			local hit = G.filter(G.npcs, function(n) return n.kind ~= "civ" and ahead(n, 250, 1) end)
@@ -151,12 +162,19 @@ return function(G)
 			if #hit == 0 then pts[#pts + 1] = { x = p.x + cx * 200, y = p.y + cy * 200, h = 3 } end
 			fx("arc", { pts = pts, col = t.col, dur = 0.5 })
 			for k = 1, math.min(4, #hit) do G.damage(hit[k], 140) end
+			for _, H in G.helis do -- and it will reach a helicopter that is near enough overhead
+				if not H.down and hypot(H.x - p.x, H.y - p.y) < 420 then
+					fx("arc", { pts = { { x = p.x, y = p.y, h = h }, { x = H.x, y = H.y, h = H.h } }, col = t.col, dur = 0.6 })
+					G.downHeli(H); break
+				end
+			end
 			G.gunshotHeard(p.x, p.y, 520); G.noise(p.x, p.y, 380); G.sfx.loudShot("rifle")
 		elseif id == "fujin" then
 			for _, n in G.npcs do
 				local d = dist(n, p)
 				if not n.dead and d <= 135 then
 					n.stunT = 4; n.path = nil
+					if n.kind ~= "civ" and not n.fixer and d < 70 then G.damage(n, 30); if n.dead then continue end; n.stunT = 4 end
 					local k = 46 / (d == 0 and 1 or d)
 					local nx, ny = n.x + (n.x - p.x) * k, n.y + (n.y - p.y) * k
 					if G.free(nx, ny, 9) then n.x = nx; n.y = ny end
@@ -165,15 +183,21 @@ return function(G)
 			fx("gale", { x = p.x, y = p.y, h = z, r = 135, col = t.col, dur = 0.6 }); G.noise(p.x, p.y, 200, true)
 		elseif id == "tengu" then
 			p.air = true; p.vz = 430; p.fallTop = z; p.climb = nil; M.feather = math.max(M.feather, 5)
-			fx("gale", { x = p.x, y = p.y, h = z, r = 40, col = t.col, dur = 0.5 })
-		elseif id == "ryu" then M.fire = 0.9; M.tick = 0; G.gunshotHeard(p.x, p.y, 300) end
+			for _, n in G.npcs do if not n.dead and not n.fixer and dist(n, p) < 75 then n.stunT = math.max(n.stunT or 0, 2.5); n.path = nil end end
+			fx("gale", { x = p.x, y = p.y, h = z, r = 75, col = t.col, dur = 0.5 })
+		elseif id == "ryu" then M.fire = 1.5; M.tick = 0; G.gunshotHeard(p.x, p.y, 300) end
 	end
 	-- The phoenix: called when a blow would have been the last. True if it saved her.
 	function G.rebirth()
 		local p = G.player
 		if not p.ink or not p.ink.hoo or G.time - M.rebirthAt < 300 then return false end
 		M.rebirthAt = G.time; p.hp = 50; p.ki = 100
-		for _, n in G.npcs do if not n.dead and dist(n, p) < 150 then n.stunT = 3 end end
+		for _, n in table.clone(G.npcs) do
+			if not n.dead and not n.fixer and dist(n, p) < 170 then
+				if n.kind ~= "civ" then G.damage(n, 90, { heavy = true }) end
+				if not n.dead then n.stunT = 4 end
+			end
+		end
 		fx("burst", { x = p.x, y = p.y, h = p.z or 0, col = BY.hoo.col, dur = 1.2 })
 		G.banner = { title = "鳳凰  REBIRTH", sub = "The phoenix takes the blow for you. It will not do so again for five minutes.", t = 5 }
 		return true
@@ -195,7 +219,18 @@ return function(G)
 			w.t += dt
 			if d > 1 then w.x += ((w.tx - w.x) / d) * s; w.y += ((w.ty - w.y) / d) * s
 			else w.n -= dt; if w.n <= 0 then w.n = 1.2; G.noise(w.x, w.y, 230) end end -- it crackles, and they come to look
-			if w.t > 8 then M.wisp = nil end
+			if w.t > 8 then -- and when it has burned down it bursts, and everyone gathered round it is thrown off their feet
+				for _, n in G.npcs do if not n.dead and n.kind ~= "civ" and not n.fixer and hypot(n.x - w.x, n.y - w.y) < 110 then n.stunT = math.max(n.stunT or 0, 4); n.path = nil end end
+				fx("gale", { x = w.x, y = w.y, h = 0, r = 110, col = BY.kitsune.col, dur = 0.7 }); G.sfx.thud(0.5)
+				M.wisp = nil
+			end
+		end
+		for _, n in table.clone(G.npcs) do
+			if n.venom then
+				n.venom -= dt
+				if n.dead or n.venom <= 0 then n.venom = nil
+				else n.venomT = (n.venomT or 0) - dt; if n.venomT <= 0 then n.venomT = 0.5; G.damage(n, 7) end end
+			end
 		end
 		if M.fire > 0 then
 			M.fire -= dt

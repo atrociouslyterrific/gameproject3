@@ -227,6 +227,10 @@ local function gunPlain(B, id, sil)
 	part(long and 6.4 or 2.55, long and 0.78 or 0.68, long and 1.8 or 0.68, 0.026, long and 0.27 or id == "smg" and 0.31 or 0.25)
 end
 
+-- Has more of a gun's own model been built since this kit was made? (They are built in the background: a gun drawn in
+-- the first seconds is made from blocks, and is made again once its model is there.)
+function W.stale(kit, id) local r = GunMesh.ready[id]; return r ~= nil and kit.sculptN ~= nil and #r > kit.sculptN end
+function W.scrap(kit) W.hide(kit); kit.model:Destroy() end
 -- A gun. fine: the one modelled in full, with its moving parts, its ammunition display and the dot in its sight.
 function W.gun(id, sil, fine, fp, unit)
 	local kit = newKit(id, unit)
@@ -235,6 +239,7 @@ function W.gun(id, sil, fine, fp, unit)
 	local mz = W.muzzles[id]
 	kit.muzzle = { sil and mz[2] or mz[1], mz[3], 0 }
 	local sculpted = fine and GunMesh.ready[id]
+	kit.sculptN = sculpted and #sculpted or 0
 	if sculpted then -- the original's own model (see GunMesh); its parts are the groups that move
 		for _, m in sculpted do
 			if m.name ~= "sil" or sil then
@@ -293,18 +298,41 @@ function W.sword(len, unit)
 	local kit = newKit("blade", unit)
 	local B = builder(kit)
 	kit.len = len; kit.steel = {}
-	B.col(WOODD); B.rod(-3.4, 0, 1, 0, 0.3, 0.27)
-	B.col(CYBER_R, 0.8); B.rod(-3.55, 0, -3.3, 0, 0.34); B.rod(1, 0, 1.22, 0, 0.9)
-	B.col(Color3.new(1, 0.32, 0.05), 2.4); B.rod(1.22, 0, 1.75, 0, 0.32)
-	local N = 6
+	local GOLD, IRON, SILK, RAY = hex("#c9a24a"), hex("#1b1c22"), hex("#16090c"), hex("#e9e2d0")
+	-- the hilt: a pommel cap, ray-skin showing in diamonds through the silk wrap, a collar
+	B.metal(GOLD); B.rod(-3.62, 0, -3.3, 0, 0.33)
+	B.col(RAY); B.rod(-3.3, 0, 0.82, 0, 0.25)
+	for i = 0, 7 do
+		local a = -3.22 + i * 0.5
+		B.col(SILK); B.rod(a, 0, a + 0.3, 0, 0.3)
+	end
+	B.metal(GOLD); B.rod(-1.5, 0, -1.2, 0, 0.315) -- (the menuki, under the wrap)
+	B.metal(GOLD); B.rod(0.82, 0, 1.0, 0, 0.33)
+	-- the guard: a dark iron disc with a bright rim line, and a washer either side
+	B.metal(GOLD); B.rod(0.98, 0, 1.03, 0, 0.5)
+	B.metal(IRON); B.rod(1.03, 0, 1.17, 0, 1.0)
+	B.metal(GOLD); B.rod(1.17, 0, 1.22, 0, 0.5)
+	-- the collar that seats the blade, glowing: this is where the edge is heated from
+	B.metal(GOLD); B.bar(1.22, 0.02, 1.72, 0.02, 0.115, 0.3)
+	B.col(Color3.new(1, 0.4, 0.08), 1.6); B.bar(1.4, -0.2, 1.72, -0.2, 0.12, 0.07)
+	-- the blade: curved, thick at the back and tapering to a point, a dark flat above the ridge, a polished face
+	-- below it, and a thin hot line along the very edge
+	local N = 12
+	local function rise(t) return 0.62 * t * t end
 	for i = 0, N - 1 do
 		local t0, t1 = i / N, (i + 1) / N
 		local t = (t0 + t1) / 2
-		local wd = (0.44 - t * 0.14) * (i == N - 1 and 0.6 or 1)
-		local a0, a1, y0, y1 = 1.75 + len * t0 - 0.1, 1.75 + len * t1 + 0.1, 0.55 * t0 * t0, 0.55 * t1 * t1
-		B.col(BLADE); B.metal(BLADE)
-		kit.steel[#kit.steel + 1] = B.bar(a0, y0 + wd * 0.2, a1, y1 + wd * 0.2, 0.07, wd * 0.72).p
-		B.col(Color3.new(1, 0.32 + 0.22 * (1 - t), 0.05), 3.2); B.bar(a0, y0 - wd * 0.68, a1, y1 - wd * 0.68, 0.045, wd * 0.32)
+		local tip = math.max(0, (t - 0.86) / 0.14) -- the last of it narrows to the point
+		local wd = (0.46 - t * 0.1) * (1 - 0.7 * tip)
+		local lift = wd * 0 + (0.46 - t * 0.1) * 0.7 * tip * 0.5 -- (the point comes up to the back, as a katana's does)
+		local a0, a1 = 1.72 + len * t0 - 0.06, 1.72 + len * t1 + 0.06
+		local y0, y1 = rise(t0) + lift, rise(t1) + lift
+		B.metal(hex("#8f97a6")); B.bar(a0, y0 + wd * 0.62, a1, y1 + wd * 0.62, 0.105 * (1 - 0.5 * tip), wd * 0.38) -- the back and the flat
+		B.metal(BLADE)
+		local face = B.bar(a0, y0 - wd * 0.1, a1, y1 - wd * 0.1, 0.075 * (1 - 0.4 * tip), wd * 0.5).p -- the polished face
+		face.Reflectance = 0.35
+		kit.steel[#kit.steel + 1] = face
+		B.col(Color3.new(1, 0.5 + 0.25 * (1 - t), 0.2), 1.4); B.bar(a0, y0 - wd * 0.66, a1, y1 - wd * 0.66, 0.03, wd * 0.09) -- the edge
 	end
 	stretch(kit, 1)
 	return kit

@@ -24,6 +24,7 @@ return function(G)
 	for i, c in G.neonPalette do NEONS[i] = Draw.rgbs(c) end
 	local views = {}
 	local stamp = 0
+	local sirens = 0 -- police cars with their lights going, near her: the more there are, the less each one throws
 
 	-- ---------------------------------------------------------------- what each type is, in the web game's units (x forward, y up, z right)
 	local infos = {}
@@ -130,7 +131,7 @@ return function(G)
 		if I.lower then box(x0 + 1.5, x1 - 1.5, I.yb, I.yb + 3.2, -hw - 0.08, hw + 0.08, I.lower) end                         -- the kei's dark lower half
 		-- the glasshouse: screens front and back, the side glass, a painted roof, and the pillars
 		local gw = (wb + wt) / 2 + 0.3
-		local glassT = 0.42
+		local glassT = 0.66
 		local g1 = box(xrt, xft, cyb, cyt - 0.6, -gw, gw, GLASS, M.Glass); g1.Transparency = glassT; g1.Reflectance = 0.2
 		local g2 = wedge(xft, xfb, cyb, cyt - 0.6, -gw, gw, 1, GLASS, M.Glass); g2.Transparency = glassT; g2.Reflectance = 0.2
 		local g3 = wedge(xrb, xrt, cyb, cyt - 0.6, -gw, gw, -1, GLASS, M.Glass); g3.Transparency = glassT; g3.Reflectance = 0.2
@@ -350,7 +351,7 @@ return function(G)
 		if K.lit ~= lit then
 			K.lit = lit
 			for _, h in K.heads do h.Color = lit and (K.I.split and CYANL or WHITE) or HEADOFF; h.Material = lit and M.Neon or M.SmoothPlastic end
-			if K.beam then K.beam.Enabled = lit; K.pool.Transparency = lit and 0.9 or 1 end
+			if K.beam then K.beam.Enabled = lit; K.pool.Transparency = (lit and c.type ~= "police") and 0.9 or 1 end
 		end
 		local tl = dead and 0 or c.braking == true and 2 or lit and 1 or 0
 		if K.tl ~= tl then
@@ -383,6 +384,8 @@ return function(G)
 	end
 	function View.update(dt)
 		stamp += 1
+		sirens = 0
+		for _, c in G.cars do if c.type == "police" and c.siren and math.abs(c.x - G.player.x) < 700 and math.abs(c.y - G.player.y) < 700 then sirens += 1 end end
 		local p = G.player
 		local gc = G.cam
 		local eye = gc and gc.eye
@@ -456,7 +459,9 @@ return function(G)
 						K.barL.Color = (on and a) and red or redOff; K.barR.Color = (on and not a) and blue or blueOff
 						if K.barL2 then
 							K.barL2.Color = (on and not a) and red or redOff; K.barR2.Color = (on and a) and blue or blueOff
-							K.strobe.Enabled = on; K.strobe.Brightness = on and 2.5 or 0
+							-- one car's lights fill a street; ten cars' would fill it ten times over, so each gives less
+							K.strobe.Enabled = on; K.strobe.Brightness = on and 2.2 / (1 + 0.9 * math.max(0, sirens - 1)) or 0; K.strobe.Range = sirens > 2 and 34 or 60
+							if K.beam then K.beam.Brightness = 2.4 / (1 + 0.6 * math.max(0, sirens - 1)) end
 							K.strobe.Color = a and Color3.new(1, 0.1, 0.1) or Color3.new(0.15, 0.3, 1)
 						end
 					end
@@ -465,7 +470,7 @@ return function(G)
 					-- who is in it: nobody in a parked car or a wreck; in traffic, sometimes a passenger too
 					local driven = not dead and c.mode ~= "parked"
 					setShown(K.driver, driven and not (inside and gc.seat), K, "hasDriver")
-					setShown(K.rider, driven and c.mode == "traffic" and v.seed > 0.68, K, "hasRider")
+					setShown(K.rider, driven and (c.mode == "traffic" and v.seed > 0.4 or c.mode == "police" or (c.type == "police" and (c.cops or 0) > 1)), K, "hasRider")
 					local glow = not dead and (c.type == "sports" or v.seed < 0.22)
 					if K.glowOn ~= glow then K.glowOn = glow; K.glow.Transparency = glow and 0 or 1 end
 					local running = not dead and (lit or abs(sp) > 5)

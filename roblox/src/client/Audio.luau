@@ -197,6 +197,11 @@ return function(G)
 		if G.splash and p then G.splash(p.x, p.y, p.z or 0, arg == true) end -- (a ring in the wet where the foot came down: see Fx)
 	end
 	function sfx.thunder() burst(0.18, 0.5, "bandpass", 1500, 300); layer("bang", 220, 45, 3.6, 0.7, 0.05, 1); layer("bang", 600, 90, 2.4, 0.3, 0.3, 1) end
+	function sfx.chop(vol) burst(0.07, vol, "lowpass", 240, 70) end -- one beat of a rotor
+	function sfx.boom(vol) vol = type(vol) == "number" and vol or 0.8; burst(0.12, vol, "bandpass", 1200, 200); layer("bang", 160, 34, 1.6, vol, 0, 1); layer("crash", 700, 90, 0.7, vol * 0.6, 0.05, 0.4) end
+	function sfx.cannon(vol) vol = type(vol) == "number" and vol or 0.8; burst(0.06, vol, "highpass", 900, 300); layer("bang", 120, 30, 0.9, vol, 0, 0.8) end
+	function sfx.rocket() layer("slash", 900, 2600, 0.8, 0.35); burst(0.5, 0.3, "bandpass", 700, 1800) end
+	function sfx.jet() layer("bang", 90, 60, 4.2, 0.55, 0.3, 1); burst(3.8, 0.4, "bandpass", 500, 2400, 0.2); burst(1.6, 0.35, "bandpass", 2400, 600, 2.6) end
 	function sfx.siren() end -- the patrol cars' own sirens carry (see update)
 	-- the few musical cues: being noticed, a body found, a contract closed
 	function sfx.suspicious() pluck(SCALE[6], 0.1, 0.5); pluck(SCALE[7], 0.1, 0.7, 0.12) end

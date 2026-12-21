@@ -83,17 +83,136 @@ return function(G)
 	end
 	function P.ready() return template ~= nil end
 
+	-- What somebody wears over the plain body. Rig.fit has already decided who they are (hair, cap, glasses, mask, the
+	-- colour of their trim); here that is built as small parts welded on, with more besides, so that no two people in a
+	-- street are the same: sleeves and shorts, skirts, backpacks, headphones, scarves, ties, armour, helmets.
+	local BALL = Enum.PartType.Ball
+	local function attach(a, name, fx, fy, fz, ox, oy, oz, col, mat, ball)
+		local b = a.model:FindFirstChild(name)
+		if not b then return nil end
+		local p = Instance.new("Part")
+		p.CanCollide = false; p.CanQuery = false; p.CanTouch = false; p.Massless = true; p.CastShadow = false
+		p.Size = Vector3.new(b.Size.X * fx, b.Size.Y * fy, b.Size.Z * fz); p.Color = col; p.Material = mat or Enum.Material.SmoothPlastic
+		if ball then p.Shape = BALL end
+		p.CFrame = b.CFrame * CFrame.new(b.Size.X * ox, b.Size.Y * oy, b.Size.Z * oz)
+		local w = Instance.new("WeldConstraint"); w.Part0 = b; w.Part1 = p; w.Parent = p
+		p.Parent = a.model
+		a.extras[#a.extras + 1] = p
+		return p
+	end
+	local NEON, FABRIC, METAL = Enum.Material.Neon, Enum.Material.Fabric, Enum.Material.Metal
+	local BAGS = { Color3.fromRGB(22, 24, 32), Color3.fromRGB(110, 24, 40), Color3.fromRGB(29, 46, 74), Color3.fromRGB(196, 160, 60), Color3.fromRGB(58, 66, 62), Color3.fromRGB(230, 230, 236) }
+	local DYES = { Color3.fromRGB(255, 80, 170), Color3.fromRGB(80, 220, 255), Color3.fromRGB(170, 255, 120), Color3.fromRGB(255, 170, 60), Color3.fromRGB(190, 130, 255), Color3.fromRGB(240, 240, 250) }
 	local function dress(a, e, fit)
-		local skin = SKIN[math.floor(((e.seed or 0) * 13.7) % 1 * #SKIN) + 1]
+		for _, x in a.extras do x:Destroy() end
+		table.clear(a.extras)
+		local seed = e.seed or 0
+		local function r(k) return (seed * k) % 1 end
+		local kind = e.kind
+		local civ = kind == "civ"
+		local skin = SKIN[math.floor((seed * 13.7) % 1 * #SKIN) + 1]
+		local sleeves = civ and (r(3.1) < 0.3 and "short" or r(3.1) < 0.55 and "other" or "same") or "same"
+		local legs = civ and (r(5.3) < 0.2 and "shorts" or (fit.fem and r(5.3) < 0.5) and "skirt" or "long") or "long"
+		local second = Color3.new(math.min(1, fit.suit.R * 0.55 + 0.25 * r(7.7)), math.min(1, fit.suit.G * 0.55 + 0.25 * r(8.3)), math.min(1, fit.suit.B * 0.55 + 0.25 * r(9.1)))
+		local hairCol = (civ and r(11.3) < 0.14) and DYES[math.floor(r(12.7) * #DYES) + 1] or fit.hair
+		local hair
 		for _, d in a.model:GetChildren() do
 			if d:IsA("BasePart") then
 				local n = d.Name
-				if n == "Hair" then d.Color = fit.hair
-				elseif TORSO[n] then d.Color = fit.suit
-				elseif LEGS[n] then d.Color = fit.legs
+				if n == "Hair" then d.Color = hairCol; hair = d
+				elseif TORSO[n] then
+					d.Color = fit.suit
+					if string.find(n, "LowerArm") then if sleeves == "short" then d.Color = skin elseif sleeves == "other" then d.Color = second end
+					elseif string.find(n, "UpperArm") and sleeves == "other" then d.Color = second end
+				elseif LEGS[n] then d.Color = (string.find(n, "LowerLeg") and legs ~= "long") and skin or fit.legs
 				elseif FEET[n] then d.Color = fit.shoe
 				else d.Color = skin end
 				if d:IsA("MeshPart") then d.TextureID = "" end
+			end
+		end
+		-- the head: hair, or what is worn on it
+		local head = a.model:FindFirstChild("Head")
+		local hs = fit.hairStyle
+		local helmet = e.swat or e.army or e.role == "heavy"
+		if hair and head then
+			local cap = fit.acc and fit.acc.cap
+			hair.Transparency = 0
+			local hx, hy, hz, oy, oz = 1.06, 0.42, 1.06, 0.36, 0.04
+			if helmet then hx, hy, hz, oy, oz = 1.16, 0.62, 1.18, 0.28, 0.02; hair.Color = e.army and Color3.fromRGB(52, 62, 38) or Color3.fromRGB(14, 15, 18)
+			elseif cap then hair.Color = cap; hy = 0.36
+			elseif hs == "Buzzed" or hs == "BuzzedFemale" then hy, oy = 0.2, 0.44
+			elseif civ and r(17.9) < 0.07 then hair.Transparency = 1 -- bald
+			elseif civ and r(17.9) < 0.15 then hx, hy, oy = 0.3, 0.75, 0.5 -- a crest
+			end
+			hair.Size = Vector3.new(head.Size.X * hx, head.Size.Y * hy, head.Size.Z * hz)
+			hair.CFrame = head.CFrame * CFrame.new(0, head.Size.Y * oy, head.Size.Z * oz)
+			if helmet then
+				attach(a, "Head", 1.18, 0.16, 1.2, 0, 0.02, 0.02, hair.Color, METAL)                       -- the helmet's rim
+				if e.swat and not e.army then attach(a, "Head", 1.0, 0.3, 0.1, 0, 0.1, -0.56, Color3.new(1, 0.12, 0.16), NEON) end
+				if e.army then attach(a, "Head", 0.5, 0.2, 0.3, 0, 0.5, -0.5, Color3.fromRGB(20, 22, 20), METAL) end -- goggles pushed up
+			elseif cap then attach(a, "Head", 0.9, 0.08, 0.5, 0, 0.2, -0.72, cap)                           -- its peak
+			elseif hs == "Long" then attach(a, "Head", 1.08, 1.1, 0.3, 0, -0.25, 0.5, hairCol)              -- down the back
+			elseif hs == "Buns" then
+				attach(a, "Head", 0.36, 0.36, 0.36, -0.36, 0.66, 0.1, hairCol, nil, true); attach(a, "Head", 0.36, 0.36, 0.36, 0.36, 0.66, 0.1, hairCol, nil, true)
+			elseif civ and r(19.3) < 0.18 then attach(a, "Head", 0.3, 0.5, 0.3, 0, 0.1, 0.62, hairCol)      -- tied back
+			elseif civ and r(19.3) < 0.3 then attach(a, "Head", 1.1, 0.3, 1.1, 0, 0.44, 0.02, BAGS[math.floor(r(21.1) * #BAGS) + 1], FABRIC) end -- a knitted hat
+		end
+		local acc = fit.acc or {}
+		if acc.visor and not helmet then attach(a, "Head", 1.02, 0.2, 0.16, 0, 0.12, -0.5, acc.visor, NEON)
+		elseif acc.optics then attach(a, "Head", 0.34, 0.22, 0.2, 0.22, 0.12, -0.52, acc.optics, NEON)
+		elseif acc.glasses or (civ and r(23.9) < 0.2) then attach(a, "Head", 0.96, 0.16, 0.1, 0, 0.12, -0.52, acc.glasses or Color3.fromRGB(8, 8, 12), Enum.Material.Glass) end
+		if acc.mask or helmet then attach(a, "Head", 0.8, 0.34, 0.14, 0, -0.26, -0.5, acc.mask or Color3.fromRGB(10, 10, 12), FABRIC) end
+		if civ then
+			local bag = r(29.7)
+			if bag < 0.26 then -- a backpack, with its straps
+				local col = BAGS[math.floor(r(31.3) * #BAGS) + 1]
+				attach(a, "UpperTorso", 0.72, 0.9, 0.5, 0, -0.05, 0.72, col, FABRIC)
+				attach(a, "UpperTorso", 0.12, 1.0, 1.06, -0.3, 0, 0, col, FABRIC); attach(a, "UpperTorso", 0.12, 1.0, 1.06, 0.3, 0, 0, col, FABRIC)
+			elseif bag < 0.4 then -- a bag slung across
+				local col = BAGS[math.floor(r(31.3) * #BAGS) + 1]
+				local st = attach(a, "UpperTorso", 0.14, 1.5, 1.08, 0, -0.1, 0, col, FABRIC); if st then st.CFrame = st.CFrame * CFrame.Angles(0, 0, 0.6) end
+				attach(a, "LowerTorso", 0.5, 1.2, 0.9, 0.62, -0.1, 0, col, FABRIC)
+			end
+			if r(37.1) < 0.16 then -- headphones
+				local col = DYES[math.floor(r(38.9) * #DYES) + 1]
+				attach(a, "Head", 0.16, 0.44, 0.44, -0.56, 0.02, 0, col, nil, true); attach(a, "Head", 0.16, 0.44, 0.44, 0.56, 0.02, 0, col, nil, true)
+				attach(a, "Head", 1.12, 0.08, 0.14, 0, 0.6, 0, Color3.fromRGB(16, 16, 20))
+			end
+			if r(41.3) < 0.14 then attach(a, "UpperTorso", 0.9, 0.22, 1.12, 0, 0.5, 0, DYES[math.floor(r(43.7) * #DYES) + 1], FABRIC) end -- a scarf
+			if legs == "skirt" then attach(a, "LowerTorso", 1.18, 1.5, 1.24, 0, -0.5, 0, fit.legs, FABRIC) end
+			if r(47.9) < 0.3 then attach(a, "UpperTorso", 1.02, 0.16, 1.03, 0, -0.1 + 0.3 * r(49.3), 0, second) end -- a band across the chest
+			if r(53.1) < 0.2 then attach(a, "UpperTorso", 0.3, 1.02, 1.03, 0, 0, 0, Color3.fromRGB(232, 232, 236)) end -- a jacket worn open over a white shirt
+			if fit.neon then attach(a, "UpperTorso", 1.04, 0.07, 1.05, 0, -0.42, 0, fit.neon, NEON); attach(a, "LeftLowerArm", 1.06, 0.1, 1.06, 0, -0.3, 0, fit.neon, NEON) end
+		elseif kind == "guard" or kind == "target" or kind == "fixer" then
+			if e.sniper then
+				attach(a, "UpperTorso", 1.08, 0.7, 1.1, 0, 0.05, 0, Color3.fromRGB(34, 40, 28), FABRIC)   -- a smock
+				for i = 1, 4 do attach(a, "UpperTorso", 0.3, 0.2, 0.3, (i - 2.5) * 0.3, 0.52, 0.4, Color3.fromRGB(58, 70, 40), FABRIC) end
+			elseif e.role == "heavy" then
+				attach(a, "UpperTorso", 1.14, 0.92, 1.3, 0, 0, 0, Color3.fromRGB(26, 28, 32), METAL)        -- a plate carrier
+				attach(a, "UpperTorso", 0.5, 0.3, 0.2, 0, 0.1, -0.72, Color3.fromRGB(50, 54, 60), METAL)
+				attach(a, "RightUpperArm", 1.25, 0.5, 1.25, 0, 0.3, 0, Color3.fromRGB(26, 28, 32), METAL); attach(a, "LeftUpperArm", 1.25, 0.5, 1.25, 0, 0.3, 0, Color3.fromRGB(26, 28, 32), METAL)
+				attach(a, "RightLowerLeg", 1.2, 0.5, 1.2, 0, 0.2, -0.1, Color3.fromRGB(26, 28, 32), METAL); attach(a, "LeftLowerLeg", 1.2, 0.5, 1.2, 0, 0.2, -0.1, Color3.fromRGB(26, 28, 32), METAL)
+			else -- a suit: the shirt front, a tie, and for the better men a wire in the ear
+				attach(a, "UpperTorso", 0.3, 0.9, 0.06, 0, 0.02, -0.5, Color3.fromRGB(232, 232, 236))
+				attach(a, "UpperTorso", 0.1, 0.8, 0.07, 0, 0, -0.52, kind == "fixer" and Color3.fromRGB(240, 200, 80) or e.role == "elite" and Color3.fromRGB(240, 200, 80) or (fit.trim or Color3.fromRGB(170, 20, 40)))
+				if kind ~= "target" then attach(a, "Head", 0.08, 0.2, 0.12, 0.54, 0, 0.05, Color3.fromRGB(230, 230, 230)) end
+				if e.role == "elite" then
+					attach(a, "UpperTorso", 1.06, 0.14, 1.06, 0, 0.36, 0, Color3.fromRGB(240, 200, 80), METAL) -- gold at the collar
+					attach(a, "Head", 1.1, 0.24, 1.12, 0, 0.5, 0.06, Color3.fromRGB(120, 16, 30), FABRIC)       -- a red beret
+				end
+				if kind == "target" then attach(a, "UpperTorso", 1.1, 0.5, 1.12, 0, 0.3, 0, fit.suit, FABRIC); attach(a, "LowerTorso", 1.14, 1.3, 1.16, 0, -0.2, 0, fit.suit, FABRIC) end -- a long coat
+			end
+		elseif kind == "cop" then
+			local dark = e.army and Color3.fromRGB(42, 50, 30) or Color3.fromRGB(12, 13, 16)
+			if e.swat or e.army then
+				attach(a, "UpperTorso", 1.14, 0.9, 1.3, 0, 0, 0, dark, METAL)                              -- body armour, with pouches
+				for i = -1, 1 do attach(a, "UpperTorso", 0.24, 0.3, 0.2, i * 0.32, -0.3, -0.72, e.army and Color3.fromRGB(60, 70, 44) or Color3.fromRGB(30, 32, 38), FABRIC) end
+				attach(a, "RightLowerLeg", 1.2, 0.4, 1.2, 0, 0.3, -0.1, dark, METAL); attach(a, "LeftLowerLeg", 1.2, 0.4, 1.2, 0, 0.3, -0.1, dark, METAL)
+				if not e.army then local t = attach(a, "UpperTorso", 0.7, 0.24, 0.05, 0, 0.2, 0.68, Color3.fromRGB(240, 240, 240)); if t then Draw.sign(t, Enum.NormalId.Back, "SWAT", Color3.fromRGB(10, 10, 12)) end end
+			else
+				attach(a, "UpperTorso", 1.06, 0.5, 1.1, 0, 0.1, 0, Color3.fromRGB(16, 30, 60), FABRIC)     -- a stab vest
+				attach(a, "UpperTorso", 0.2, 0.2, 0.06, -0.26, 0.2, -0.58, Color3.fromRGB(240, 200, 80), METAL) -- his badge
+				attach(a, "LowerTorso", 1.08, 0.4, 1.1, 0, 0.3, 0, Color3.fromRGB(10, 10, 12))             -- belt
 			end
 		end
 	end
@@ -105,7 +224,7 @@ return function(G)
 			local root = m:FindFirstChild("HumanoidRootPart")
 			local _, size = m:GetBoundingBox()
 			local animator = m:FindFirstChildOfClass("AnimationController"):FindFirstChildOfClass("Animator")
-			a = { model = m, root = root, hand = m:FindFirstChild("RightHand") or m:FindFirstChild("Right Arm"), tracks = {}, up = 0 }
+			a = { model = m, root = root, hand = m:FindFirstChild("RightHand") or m:FindFirstChild("Right Arm"), tracks = {}, up = 0, extras = {} }
 			a.up = root.Position.Y - (m:GetBoundingBox().Position.Y - size.Y / 2)
 			local arm = m:FindFirstChild("RightUpperArm")
 			a.shoulder = arm and arm:FindFirstChild("RightShoulder")

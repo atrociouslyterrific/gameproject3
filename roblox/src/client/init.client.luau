@@ -48,6 +48,8 @@ local Cars = require(script.CarView)(G)
 local Cam = require(script.Camera)(G)
 if Avatar.setCamera then Avatar.setCamera(Cam) end
 local Fx = require(script.Fx)(G)
+local Threats = require(script.Threats)(G)
+local Markers = require(script.Markers)(G)
 local Sky = require(script.Sky)(G)
 local Hud = require(script.Hud)(G, gui)
 local Menus = require(script.Menus)(G, gui)
@@ -144,6 +146,7 @@ G.endGame = function()
 end
 G.openShop = function() state = "shop"; clearInput(); Menus.shop(resume) end
 G.openInk = function() state = "ink"; clearInput(); Menus.ink(resume) end
+G.openFixer = function() state = "fixer"; clearInput(); Menus.fixer(resume) end
 G.toggleView = function() Cam.toggle() end
 
 -- ---------------------------------------------------------------- keyboard and mouse
@@ -158,7 +161,7 @@ local function keyDown(code)
 	if code == K.N and G.audio and G.audio.toggleMute then G.audio.toggleMute(); return end -- sound on and off, anywhere
 	if state == "pause" and code == K.L then G.save(); showTitle(); return end -- save and quit to the title
 	if state == "dead" and (code == K.Return or code == K.KeypadEnter) then G.respawn(); crouch = false; G.camSnap(); resume(); Respawn.play(); return end
-	if (state == "shop" or state == "ink") and code == K.E then resume(); return end
+	if (state == "shop" or state == "ink" or state == "fixer") and code == K.E then resume(); return end
 	if state ~= "play" then return end
 	if code == K.M then return page(not G.showMap and "map" or nil) end
 	if code == K.J then return page(not G.showLog and "log" or nil) end
@@ -185,7 +188,10 @@ local function keyDown(code)
 		G.msg(string.format("Mouse speed %d%%", math.floor(Cam.sens / 0.0042 * 100 + 0.5)), 1.5)
 	elseif code == K.I then G.tutorialSkip()
 	elseif code == K.O then G.tutorialToggle()
-	elseif SLOT[code] then G.actSwitch(SLOT[code])
+	elseif SLOT[code] then -- a weapon's key draws it; the same key again, with nothing else to turn to, puts it away
+		local was, out = G.player.cur, G.player.armed
+		G.actSwitch(SLOT[code])
+		if out and G.player.cur == was then G.actHolster() end
 	elseif SPELL[code] then G.castSpell(SPELL[code]) end
 end
 local function keyUp(code)
@@ -196,6 +202,13 @@ local function keyUp(code)
 		G.coinPreview = nil
 	end
 end
+-- on a phone or a tablet: a stick, a thumb to look with, and a button for every key (see Touch)
+local Touch = require(script.Touch)(G, {
+	keyDown = function(code) keyDown(code) end, keyUp = function(code) keyUp(code) end,
+	fire = function(on) mouseDown = on; if on and state == "play" and not reading() then attack() end end,
+	look = function(dx, dy) Cam.look(dx, dy) end,
+	playing = function() return state == "play" and not reading() end,
+})
 UserInputService.InputBegan:Connect(function(input, typing)
 	if input.UserInputType == Enum.UserInputType.Keyboard then
 		if typing and UserInputService:GetFocusedTextBox() then return end
@@ -223,6 +236,7 @@ local inp = { mx = 0, my = 0, sneak = false, run = false, drop = false, brake = 
 local function frame(dt)
 	dt = math.min(0.05, dt)
 	local playing = state == "play" and not reading()
+	Touch.update(state, reading())
 	UserInputService.MouseBehavior = playing and Enum.MouseBehavior.LockCenter or Enum.MouseBehavior.Default
 	UserInputService.MouseIconEnabled = not playing
 	local p = G.player
@@ -231,9 +245,10 @@ local function frame(dt)
 		Cam.look(d.X, d.Y)
 		local turn, tilt = (keys[K.Right] and 1 or 0) - (keys[K.Left] and 1 or 0), (keys[K.Down] and 1 or 0) - (keys[K.Up] and 1 or 0)
 		if turn ~= 0 or tilt ~= 0 then Cam.look(turn * 520 * dt, tilt * 320 * dt) end
-		local run = keys[K.LeftShift] == true or keys[K.RightShift] == true
+		local run = keys[K.LeftShift] == true or keys[K.RightShift] == true or Touch.run == true
 		if run or p.car then crouch = false end -- running, or getting into a car, stands you up
 		local f, s = (keys[K.W] and 1 or 0) - (keys[K.S] and 1 or 0), (keys[K.D] and 1 or 0) - (keys[K.A] and 1 or 0)
+		f = math.clamp(f + Touch.f, -1, 1); s = math.clamp(s + Touch.s, -1, 1)
 		local yaw = Cam.yaw
 		local cy, sy, a = math.cos(yaw), math.sin(yaw), ahead()
 		G.cam.yaw = yaw
@@ -264,6 +279,7 @@ local function frame(dt)
 	Figures.update(live, first)
 	Cars.update(live)
 	Fx.update(live)
+	Threats.update(live); Markers.update(dt)
 	do local wide = Respawn.update(dt); if wide > 0 and workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = math.min(110, workspace.CurrentCamera.FieldOfView + wide) end end
 	SpellFx.update(live)
 	Sky.update(dt, live); G.audio.update(dt, live > 0)
@@ -304,7 +320,7 @@ RunService:BindToRenderStep("Tsubaki", Enum.RenderPriority.Camera.Value + 1, fra
 do -- a scripted play-through, for looking the game over in Studio: only there, and only in the test place, which alone carries it
 	local auto = script:FindFirstChild("AutoPlay")
 	if auto and RunService:IsStudio() then
-		task.spawn(require(auto), { G = G, Cam = Cam, start = start, keyDown = keyDown, keyUp = keyUp, attack = attack,
+		task.spawn(require(auto), { G = G, Cam = Cam, start = start, keyDown = keyDown, keyUp = keyUp, attack = attack, touch = Touch,
 			fire = function(v) mouseDown = v end, state = function() return state end })
 	end
 end

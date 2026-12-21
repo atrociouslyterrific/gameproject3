@@ -232,12 +232,13 @@ return function(G)
 
 	-- ---------------------------------------------------------------- police cars
 	-- scene: sent to look at a place somebody rang about, with nobody wanted for it (G.tipOff). Otherwise they are after her.
-	function G.spawnPoliceCar(scene)
+	function G.spawnPoliceCar(scene, swat, army)
 		local p = G.player
 		local cands = G.filter(G.nodes, function(n) local d = dist(n, p); return d > 620 and d < 1500 end)
 		local n = #cands > 0 and pick(cands) or G.farthestNode(p)
 		local c = makeCar("police", n.x, n.y, 0, "police")
-		c.cops = 2; c.siren = true; c.routeT = 0; c.temp = true; c.scene = scene
+		if swat then c.col = army and "#3a4627" or "#0b0c10" end
+		c.cops = army and 4 or swat and 3 or 2; c.swat = swat or nil; c.army = army or nil; c.siren = true; c.routeT = 0; c.temp = true; c.scene = scene
 		table.insert(G.cars, c)
 		return c
 	end
@@ -265,12 +266,16 @@ return function(G)
 		if hunt and dp < 300 and not p.inBush and G.los(c.x, c.y, p.x, p.y) then P.unseenT = 0; P.target = { x = p.x, y = p.y }; c.saw = true end -- (the men in it have seen her)
 		c.routeT -= dt
 		if c.routeT <= 0 then c.routeT = 1.2; route(c, to) end
-		local done = rail(c, dt, 250) or dist(c, to) < 150 or (hunt and dp < 120)
+		-- Where the road does not go — the old town's alleys and courtyards — a car gets as near as it can and no nearer:
+		-- once it has stopped gaining for a couple of seconds, the men get out and go the rest of the way on foot.
+		local left = dist(c, to)
+		if not c.bestD or left < c.bestD - 15 then c.bestD = left; c.stallT = 0 else c.stallT = (c.stallT or 0) + dt end
+		local done = rail(c, dt, 250) or left < 150 or (hunt and dp < 120) or (c.stallT > 2.2 and left < 1000)
 		if done and (not hunt or not p.car or abs(p.car.speed) < 80 or dp > 420) then -- officers get out
 			local spots = sideSpots(c)
 			for i = 1, math.min(c.cops, #spots) do
 				local q = spots[i]
-				local cop = G.spawnCop(q.x, q.y)
+				local cop = G.spawnCop(q.x, q.y, c.swat, c.army)
 				cop.ang = atan2(to.y - q.y, to.x - q.x)
 				if not hunt then G.npcSearch(cop, to.x, to.y, 10) -- to look the place over; or after her
 				else cop.ang = atan2(p.y - q.y, p.x - q.x); if c.saw then G.witness(cop) end end
@@ -281,6 +286,7 @@ return function(G)
 	function G.clearPolice()
 		G.npcs = G.filter(G.npcs, function(n) return n.kind ~= "cop" or n.post or n.dead end)
 		G.cars = G.filter(G.cars, function(c) return c.type ~= "police" or c == G.player.car end)
+		G.clearAir()
 	end
 
 	local upkeep = 0

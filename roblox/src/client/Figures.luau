@@ -444,6 +444,7 @@ return function(G)
 		f.kits = f.kits or {}
 		local key = id .. (sil and "+" or "")
 		local kit = f.kits[key]
+		if kit and not G.WEAPONS[id].melee and Weapons.stale(kit, id) then Weapons.scrap(kit); kit = nil end
 		if not kit then
 			if G.WEAPONS[id].melee then kit = Weapons.sword(G.WEAPONS[id].range * 0.34 * (f.bu and 0.7 or 1), f.bu or f.u) else kit = Weapons.gun(id, sil, true, false, f.u) end
 			f.kits[key] = kit
@@ -481,7 +482,7 @@ return function(G)
 			local wid = nil
 			if not (p.drag or p.climb or p.swim or not p.armed or p.dead) then wid = p.cur end
 			if G.avatar.swinging and not (p.dead or p.swim) and G.WEAPONS[p.swingId or "katana"] then wid = p.swingId or "katana" end -- a cut is made with the blade, whatever else is out
-			avHold.u = HS * S * 1.7 -- (drawn large: the avatar's hands are big, and it is seen from further back)
+			avHold.u = HS * S * 1.95 -- (drawn large: the avatar's hands are big, and it is seen from further back)
 			avHold.bu = HS * S * 2.5 -- (and blades larger still, or they are a hair's width from behind)
 			if wid then
 				local melee = G.WEAPONS[wid].melee == true
