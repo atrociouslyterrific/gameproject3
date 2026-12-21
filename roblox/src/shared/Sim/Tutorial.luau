@@ -21,9 +21,9 @@ return function(G)
 			done = function(s) return s.crept > 35 end },
 		{ id = "dark", kanji = "闇", title = "Light and shadow", keys = "",
 			text = "The line under VITALS, top left, says how plainly you can be seen: EXPOSED under a lamp, SHADOW away from one. Find some shadow and stand in it.",
-			done = function(s) return s.shadow > 1.2 end },
+			done = function(s) return s.shadow > 0.8 end },
 		{ id = "weapon", kanji = "刀", title = "Weapons", keys = "H · 1–5 · Click",
-			text = "H draws your weapon and puts it away; 1 to 5 or the wheel choose one. Left click attacks, right click aims. People run from a drawn weapon and some ring the police. Draw it, then put it away.",
+			text = "H draws your weapon and puts it away; 1 to 5 or the wheel choose one, and its own number again puts it away. Left click attacks, right click aims. People run from a drawn weapon and some ring the police. Draw it, then put it away.",
 			done = function(s, p) return s.drew and not p.armed end },
 		{ id = "coin", kanji = "銭", title = "Throw a coin", keys = "Q",
 			text = "Hold Q to see where a coin will land, and let go to throw it. Whoever hears it walks over to look, and is not looking at you.",
@@ -81,7 +81,7 @@ return function(G)
 			if dt > 0 and d / dt > 60 and not p.sneak and not p.air and not p.swim then s.ran += dt end -- walking is 27 a second, running 98
 			if p.sneak then s.crept += d end
 		end
-		s.shadow = (afoot and p.light < 0.15 and not p.beam) and s.shadow + dt or 0
+		s.shadow = (afoot and (p.light < 0.3 or p.inBush) and not p.beam) and s.shadow + dt or 0 -- (dim will do: near the house nowhere is black, and the lesson never ended)
 		if p.armed then s.drew = true end
 		if p.coins < s.coins or #G.coins > s.flying then s.threw = true end
 		if G.showMap or G.showLog then s.pages = true end
@@ -120,7 +120,8 @@ return function(G)
 			elseif Tt.t >= LEAST and ((L.read and Tt.t >= L.read) or (not L.read and L.done(Tt.s, p))) then
 				Tt.ok = L == LAST and 0.01 or 0.9
 				if L ~= LAST then G.sfx.ping() end
-			elseif L.id == "coin" and Tt.s.coins <= 0 and Tt.t > 9 then Tt.ok = 0.9 end -- (no coins to throw: it has been read, at least)
+			elseif L.id == "coin" and Tt.s.coins <= 0 and Tt.t > 9 then Tt.ok = 0.9
+			elseif not L.read and Tt.t > 60 then Tt.ok = 0.9 end -- (nobody is kept on one lesson for ever) -- (no coins to throw: it has been read, at least)
 		end
 		if Tt.notes then
 			Tt.wait -= dt

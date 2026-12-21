@@ -152,7 +152,9 @@ return function(G)
 			orb(v.list[5 + n], v.x + dx * d - dy * hh, v.h + hh, v.y + dy * d + dx * hh, 0.54 * k, 1 - fade * 0.5)
 		end
 		local kk = (1 - u) * (f.quiet and 0.3 or 1)
-		shine(v.x, v.h, v.y, 210, Color3.new(1, 0.77, 0.41), 5 * kk)
+		-- her own shot lights the street; theirs only the wall beside them, and when a dozen fire at once only a few count
+		if f.own then shine(v.x, v.h, v.y, 210, Color3.new(1, 0.77, 0.41), 5 * kk)
+		elseif lampN < 3 then shine(v.x, v.h, v.y, 90, Color3.new(1, 0.77, 0.41), 1.4 * kk) end
 	end
 	-- the round itself — a short bright streak — and the thread of vapour it leaves, which lingers
 	function draw.bullet(f, v)
@@ -167,8 +169,10 @@ return function(G)
 			p.Transparency = tr
 		end
 		seg(v.list[1], 0, head, 0.045, 1 - 0.4 * (1 - age / 0.4) * (f.quiet and 0.6 or 1))
-		seg(v.list[2], max(0, head - 30), head, 0.08, hot > 0 and 1 - 0.75 * hot or 1)
-		seg(v.list[3], max(0, head - 7), head, 0.11, hot > 0 and 1 - hot or 1)
+		-- theirs are drawn thinner and fainter than hers: thirty rifles on one spot would otherwise be a white ball
+		local e = f.enemy and 0.45 or 1
+		seg(v.list[2], max(0, head - 30), head, 0.08 * (f.enemy and 0.7 or 1), hot > 0 and 1 - 0.75 * hot * e or 1)
+		seg(v.list[3], max(0, head - 7), head, 0.11 * (f.enemy and 0.6 or 1), hot > 0 and 1 - hot * e or 1)
 	end
 	function draw.ring(f, v) -- a ripple of noise along the ground
 		if not v.rings then v.rings = { ringTake(20, Color3.new(0.05, 0.78, 1)), ringTake(20, Color3.new(0.56, 0.94, 1)) } end
@@ -601,7 +605,8 @@ return function(G)
 		local p = G.player
 		local list = {}
 		for _, g in G.npcs do
-			if not g.dead and g.kind ~= "civ" then
+			-- (a marksman's laser says where he is looking; and a dozen officers all looking at her would paint the street red)
+			if not g.dead and g.kind ~= "civ" and not g.sniper and not g.fixer and not (g.kind == "cop" and g.state == "alert" and G.focusT <= 0) then
 				local d = G.hypot(g.x - p.x, g.y - p.y)
 				if d < 640 then list[#list + 1] = { g = g, d = d } end
 			end

@@ -86,21 +86,39 @@ return function(G)
 		G.npcs = {}; G.bodies = {}; G.witnesses = {}
 		G.contracts = {}
 		for _, def in G.siteDefs do
-			local site = { def = def, done = false, alerted = false, public = def.id == "market", target = nil, paid = 0, roster = {} }
-			for _, gd in def.guards do
-				local g = G.makeNpc("guard", gd.wps[1].x, gd.wps[1].y, { wps = gd.wps, site = site, speed = gd.speed or 36 })
+			local site = { def = def, done = false, alerted = false, public = def.id == "market", target = nil, paid = 0, roster = {}, snipers = {} }
+			for j, gd in def.guards do
+				-- the better kept a place, the better its men: a heavy in armour with a shotgun, a lieutenant with a machine pistol
+				local tier = #G.contracts + 1
+				local role = (tier >= 2 and j % 3 == 0) and "heavy" or (tier >= 3 and j % 4 == 1) and "elite" or nil
+				local g = G.makeNpc("guard", gd.wps[1].x, gd.wps[1].y, { wps = gd.wps, site = site, speed = role == "heavy" and 30 or gd.speed or 36, role = role, hp = role == "heavy" and 190 or role == "elite" and 130 or 100 })
 				table.insert(G.npcs, g); table.insert(site.roster, g)
+			end
+			for _, sn in def.snipers or {} do -- marksmen at the better-kept places: they stand where they are put and watch one way
+				local g = G.makeSniper(sn[1], sn[2], sn[3], sn[4], { site = site })
+				table.insert(G.npcs, g); table.insert(site.snipers, g)
 			end
 			site.target = G.makeNpc("target", def.target.wps[1].x, def.target.wps[1].y, { wps = def.target.wps, site = site, speed = 28, look = def.target.look })
 			table.insert(G.npcs, site.target); table.insert(site.roster, site.target) -- everyone here, in a fixed order, for saves
+			for _, g in site.snipers do table.insert(site.roster, g) end -- (after the rest, so an older save still lines up)
 			table.insert(G.contracts, site)
 		end
 		local a, b = G.copPosts[1], G.copPosts[2]
 		table.insert(G.npcs, G.makeNpc("cop", a.x, a.y, { wps = { a, b }, post = true, look = "cop" }))
 		table.insert(G.npcs, G.makeNpc("cop", b.x, b.y, { wps = { b, a }, post = true, look = "cop" }))
+		for i, f in G.pois.fixers do -- the people who keep the hit lists: they stand at their shops and cannot be hurt
+			table.insert(G.npcs, G.makeNpc("fixer", f.x, f.y, { fixer = f, look = "fixer", ang = f.ang or 1.57, wps = { { x = f.x, y = f.y, wait = 99 } }, seed = i }))
+		end
 	end
-	function G.spawnCop(x, y)
-		local c = G.makeNpc("cop", x, y, { wps = { { x = x, y = y, wait = 2 } }, look = "cop", speed = 40 })
+	-- A marksman: stands still, sweeps a laser over an arc either side of `ang`, and shoots whoever stays in it.
+	function G.makeSniper(x, y, ang, arc, o)
+		local g = G.makeNpc("guard", x, y, { sniper = true, look = "sniper", base = ang, arc = arc or 0.5, lock = 0, hp = 80, wps = { { x = x, y = y, wait = 99 } } })
+		g.ang = ang
+		for k, v in o or {} do g[k] = v end
+		return g
+	end
+	function G.spawnCop(x, y, swat, army)
+		local c = G.makeNpc("cop", x, y, { wps = { { x = x, y = y, wait = 2 } }, look = army and "army" or swat and "swat" or "cop", speed = swat and 46 or 40, swat = swat or nil, army = army or nil, hp = army and 230 or swat and 190 or 100 })
 		table.insert(G.npcs, c)
 		return c
 	end
@@ -153,6 +171,7 @@ return function(G)
 	end
 	-- Police only care while you have heat; guards at public sites only care once something has happened.
 	local function hostile(g)
+		if g.fixer then return false end
 		if g.kind == "cop" then return G.heat > 0 end
 		local p = G.player
 		return not (g.site and g.site.public and not g.site.alerted and not ((p.armed and not p.car) or p.drag)) -- in public they leave you be, unless you have a weapon out, or a body by the arms
@@ -320,7 +339,7 @@ return function(G)
 		if g.site then g.site.alerted = true end
 		if g.kind == "target" and g.site then flee(g) else g.state = "alert"; g.lost = 0; g.aim = 0; g.repath = 0 end
 		for _, o in G.npcs do -- shout for help
-			if not (o == g or o.dead or o.kind == "civ" or o.kind == "cop" or o.state == "alert" or o.state == "flee" or dist(o, g) > 290) then
+			if not (o == g or o.dead or o.kind == "civ" or o.kind == "cop" or o.state == "alert" or o.state == "flee" or dist(o, g) > ((g.site and o.site == g.site) and 720 or 290)) then -- (his own side hear it on the radio, wherever they are)
 				if o.kind == "target" and o.site then flee(o); bark(o, "!")
 				else o.sus = math.max(o.sus, 0.8); o.lastSeen = { x = p.x, y = p.y }; search(o, p.x, p.y, 6); bark(o, "!?") end
 			end
@@ -407,12 +426,29 @@ return function(G)
 			local shooting = false
 			if sees then
 				g.lost = 0; g.ang = turnTo(g.ang, toP, 9 * dt)
-				if d < 210 then
+				local RANGE = g.army and 330 or g.swat and 270 or g.role == "heavy" and 150 or g.role == "elite" and 250 or 210
+				local hold = cop and G.heat <= 1 and not g.swat and not ((p.armed and not p.car) or p.drag) -- one star, and nothing in her hands: he means to take her in, not to shoot her
+				if hold then
+					if g.barkT <= 0 then bark(g, "止まれ!") end
+					G.police.chaseT = (G.police.chaseT or 0) + dt
+					if d < 30 and not p.car then
+						g.cuff = (g.cuff or 0) + dt
+						if g.cuff > 1.3 then g.cuff = 0; return G.busted() end
+					else g.cuff = math.max(0, (g.cuff or 0) - dt) end
+					if G.police.chaseT > 14 then G.police.chaseT = 0; G.msg("Resisting arrest.", 3); G.report(2, 0, p.x, p.y, g) end
+				elseif d < RANGE then
 					shooting = true
+					-- nobody stands still to be shot: they side-step as they fire, give ground to a blade, and the heavy walks in
+					g.strafeT = (g.strafeT or 0) - dt
+					if g.strafeT <= 0 then g.strafeT = 0.6 + random() * 0.9; g.strafe = random() < 0.25 and 0 or (random() < 0.5 and -1 or 1) end
+					local back = (g.role == "heavy" and d > 70) and 0.9 or (g.role ~= "heavy" and d < 85) and -1 or 0
+					local mvx, mvy = (-sin(toP) * (g.strafe or 0) * 24 + cos(toP) * back * 30) * dt, (cos(toP) * (g.strafe or 0) * 24 + sin(toP) * back * 30) * dt
+					if (mvx ~= 0 or mvy ~= 0) and G.free(g.x + mvx * 6, g.y + mvy * 6, g.r) then G.npcStep(g, mvx, mvy); g.walking = true end
 					g.aim += dt; g.path = nil
 					if g.aim >= 0.75 and g.cool <= 0 then
-						local hard = cop and G.heat >= 4
-						g.cool = hard and 0.7 or 1.25; g.aim = 0.25; G.sfx.enemyShot()
+						local hard = cop and (G.heat >= 4 or g.swat == true)
+						g.cool = g.army and 0.42 or hard and (G.heat >= 5 and 0.55 or 0.7) or 1.25; g.aim = 0.25
+						if g.role == "heavy" then g.cool = 1.5 elseif g.role == "elite" then g.burst = ((g.burst or 0) + 1) % 3; g.cool = g.burst == 0 and 1.1 or 0.15; g.aim = 0.75 end; G.sfx.enemyShot()
 						local hit = random() < ((p.moving and not p.sneak) and 0.55 or 0.9)
 						local miss = hit and 0 or (random() - 0.5) * 0.5
 						-- the round itself: into you, or past you and into whatever is behind
@@ -423,7 +459,7 @@ return function(G)
 						table.insert(G.fx, { type = "flash", x = g.x + bx * 17 * G.HS, y = g.y + by * 17 * G.HS, h = 23 * G.HS, ang = ba, t = 0, dur = 0.06 })
 						g.shotAt = G.time
 						if not hit then G.sfx.whiz() end
-						if hit then G.hurtPlayer(cop and (hard and 20 or 14) or 18) end
+						if hit then G.hurtPlayer(cop and (g.army and 18 or g.swat and (G.heat >= 5 and 20 or 16) or hard and 20 or 14) or (g.role == "heavy" and (d < 90 and 34 or 16) or g.role == "elite" and 8 or 18)) end
 					end
 				end
 			else
@@ -432,7 +468,7 @@ return function(G)
 			if not shooting then
 				g.repath -= dt
 				if g.repath <= 0 or not g.path then g.repath = 0.4; goTo(g, g.lastSeen.x, g.lastSeen.y) end
-				if (follow(g, dt, 112) and not sees) or g.lost > 6 then g.sus = 0.6; search(g, g.x, g.y, 7); bark(g, "?") end
+				if (follow(g, dt, g.role == "heavy" and 88 or 112) and not sees) or g.lost > 6 then g.sus = 0.6; search(g, g.x, g.y, 7); bark(g, "?") end
 			end
 		elseif st == "flee" then
 			if follow(g, dt, 105) then g.ang += sin(G.time * 3 + g.seed) * 2 * dt end
@@ -440,6 +476,47 @@ return function(G)
 			follow(g, dt, g.speed)
 			if d > 760 then g.gone = true end
 		end
+	end
+
+	local SNIPE = 620
+	local function updateSniper(g, dt)
+		if (g.stunT or 0) > 0 then g.stunT -= dt; g.laser = nil; g.seen = false; return end
+		local p = G.player
+		g.cool = math.max(0, g.cool - dt); g.barkT = math.max(0, g.barkT - dt)
+		local d, toP = dist(g, p), atan2(p.y - g.y, p.x - g.x)
+		local hh = headH(p)
+		if d < 760 then
+			G.tips = G.tips or {}
+			if not G.tips.sniper then G.tips.sniper = true; G.msg("狙撃  —  Marksmen. Each red line is one of them looking: cross it and he has you in a second. Follow it back to him.", 7) end
+		end
+		local open = not p.dead and d < SNIPE and not p.inBush and not (G.magic.veil > 0) and G.los3(g.x, g.y, EYE, p.x, p.y, hh) and (p.car ~= nil or not carHides(g.x, g.y, EYE, p.x, p.y, hh))
+		local on = open and abs(angDiff(toP, g.ang)) < (g.lock > 0 and 0.6 or 0.13) -- the dot has to cross her first; after that he follows
+		if on then
+			if g.lock == 0 then bark(g, "!"); G.sfx.suspicious() end
+			g.lock += dt * (p.sneak and 0.7 or 1)
+			g.ang = turnTo(g.ang, toP, 2.2 * dt)
+			g.sus = 1; g.seen = true; g.lastSeen = { x = p.x, y = p.y }
+			if g.lock > 0.5 then g.saw = true; if g.site then g.site.alerted = true end end
+			if g.lock >= 1.3 and g.cool <= 0 and abs(angDiff(toP, g.ang)) < 0.1 then
+				g.cool = 2.4; g.lock = 0.55; g.shotAt = G.time; G.sfx.enemyShot()
+				local hit = random() < ((p.moving and not p.sneak) and 0.5 or 0.92)
+				local ba = toP + (hit and 0 or (random() - 0.5) * 0.12)
+				local bx, by = cos(ba), sin(ba)
+				local far = hit and d or G.rayDist3(g.x, g.y, 22, ba, 900)
+				G.bullet(g.x + bx * 15 * G.HS, g.y + by * 15 * G.HS, 23 * G.HS, g.x + bx * far, g.y + by * far, hit and (p.z or 0) + 20 * G.HS or 23 * G.HS, { wall = not hit and far < 900, enemy = true })
+				table.insert(G.fx, { type = "flash", x = g.x + bx * 17 * G.HS, y = g.y + by * 17 * G.HS, h = 23 * G.HS, ang = ba, t = 0, dur = 0.06 })
+				if hit then G.hurtPlayer(38) else G.sfx.whiz() end
+			end
+		else
+			g.lock = math.max(0, g.lock - dt * 0.7); g.seen = false
+			if g.lock == 0 then
+				g.sus = 0
+				g.ang = turnTo(g.ang, g.base + sin(G.time * 0.55 + g.seed) * g.arc, 1.1 * dt)
+			end
+		end
+		g.state = "patrol"
+		local reach = (on and g.lock > 0.15) and d or math.min(SNIPE, G.rayDist3(g.x, g.y, 22, g.ang, SNIPE))
+		g.laser = { x = g.x + cos(g.ang) * reach, y = g.y + sin(g.ang) * reach, lock = math.min(1, g.lock / 1.3), on = on }
 	end
 
 	-- ---------------------------------------------------------------- noise, crimes, damage
@@ -477,7 +554,7 @@ return function(G)
 		sev = sev or { 1, 1 }
 		local lit = G.lightAt(x, y) > 0.1
 		for _, n in table.clone(G.npcs) do
-			if not (n.dead or n == victim or (n.stunT or 0) > 0) then
+			if not (n.dead or n == victim or n.fixer or (n.stunT or 0) > 0) then
 				local d = hypot(n.x - x, n.y - y)
 				if not (d > (reach or (lit and 240 or 110)) or not G.los(n.x, n.y, x, y)) then
 					local knows = identifies(n)
@@ -498,7 +575,7 @@ return function(G)
 	-- shotgun, a rifle or a hit to the head; push = how far it throws them if it kills them.
 	function G.damage(n, dmg, o)
 		o = o or {}
-		if n.dead then return end
+		if n.dead or n.fixer then return end
 		local unaware = n.kind ~= "civ" and n.state ~= "alert" and n.state ~= "flee" and n.sus < 0.5
 		local dx, dy = o.dx, o.dy
 		if dx == nil then
@@ -534,7 +611,8 @@ return function(G)
 	-- fulfilled by it. o.reach: how far off it could be seen from.
 	function G.kill(n, o)
 		o = o or {}
-		if n.dead then return end
+		if n.dead or n.fixer then return end
+		n.laser = nil
 		local ko = o.ko == true and n.kind ~= "target" and not n.mark -- (a contract's target, or a marked man, has to die)
 		n.dead = true; n.ko = ko; n.tagged = false; n.state = "dead"; n.path = nil; n.seen = false; n.sus = 0; n.torch = false
 		n.bodyAng = random() * TAU; n.deadAt = G.time; n.hidden = G.isHideSpot(n.x, n.y); n.flinchT = 0
@@ -571,7 +649,10 @@ return function(G)
 				n.walking = false
 				if (n.flinchT or 0) > 0 then n.flinchT = math.max(0, n.flinchT - dt) end
 				if not (dist(n, p) > ACTIVE and n.state ~= "alert" and n.state ~= "leave") then
-					if n.kind == "civ" then G.updateCiv(n, dt) else updateGuard(n, dt) end
+					if n.fixer then if dist(n, p) < 150 then n.ang = turnTo(n.ang, atan2(p.y - n.y, p.x - n.x), 4 * dt) end
+					elseif n.kind == "civ" then G.updateCiv(n, dt)
+					elseif n.sniper then updateSniper(n, dt)
+					else updateGuard(n, dt) end
 					if n.gone then gone = true end
 				end
 			end

@@ -146,6 +146,12 @@ return function(G)
 	lots(39, 47, 48, 56, "neon"); lots(51, 47, 60, 56, "neon"); lots(39, 59, 48, 68, "neon"); lots(51, 59, 60, 68, "neon")
 	G.pois.shop = { x = 50 * TS, y = 58 * TS, name = "Kuroneko Arms 黒猫" }
 	G.props[#G.props + 1] = { type = "shop", x = 50 * TS, y = 58 * TS }
+	-- the people who keep the hit lists, each standing outside a shop
+	G.pois.fixers = {
+		{ x = 52.5 * TS, y = 58.5 * TS, name = "Gin", place = "outside Kuroneko Arms" },
+		{ x = 45.5 * TS, y = 85.5 * TS, name = "Old Mrs Tachibana", place = "Ramen Yokochō" },
+		{ x = 20.5 * TS, y = 59.5 * TS, name = "Kazu", place = "Shōtengai arcade" },
+	}
 	G.addLight({ x = 50 * TS, y = 58 * TS, r = 105, col = NEON[2] })
 
 	-- Akai Chō (east half): neon bars and a car park. The club itself is in Sites.

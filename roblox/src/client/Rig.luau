@@ -23,6 +23,9 @@ return function(G)
 		player = { suit = "#14151e", legs = "#0f1018", hair = "#0a0b10", shoe = "#0a0a0e", fem = true },
 		suit = { suit = "#151822", legs = "#10121b", hair = "#14151a", shoe = "#0a0a0e" },
 		cop = { suit = "#122244", legs = "#0d1830", hair = "#0e1424", shoe = "#0a0a0e" },
+		army = { suit = "#4a5a36", legs = "#3c4a2c", hair = "#34402a", shoe = "#15130e" },
+		swat = { suit = "#0b0d10", legs = "#090a0d", hair = "#050608", shoe = "#050506" }, sniper = { suit = "#2c3326", legs = "#1c2118", hair = "#20261c", shoe = "#0a0a0e" },
+		fixer = { suit = "#7a1730", legs = "#17131a", hair = "#e6e0d4", shoe = "#0e0e12" },
 		white = { suit = "#e2e6ee", legs = "#1b1d26", hair = "#d4dae4", shoe = "#14141a" }, grey = { suit = "#545b68", legs = "#222630", hair = "#d8dee8", shoe = "#111218" },
 		red = { suit = "#8e1428", legs = "#141118", hair = "#181216", shoe = "#0e0e12" }, navy = { suit = "#132242", legs = "#0d1528", hair = "#c8d0dc", shoe = "#0a0a0e" }, purple = { suit = "#4a1c68", legs = "#14101e", hair = "#d4dce6", shoe = "#0a0a0e" },
 	}
@@ -51,7 +54,7 @@ return function(G)
 		local base
 		if kind == "player" then base = LOOKS.player
 		elseif type(e.look) == "table" then base = { suit = e.look.shirt, legs = CIVLEGS[floor(seed * 7) % 4 + 1], hair = e.look.hair, shoe = "#0e0e14", fem = seed % 2 < 0.9 }
-		else base = (kind == "cop" and LOOKS.cop) or LOOKS[e.look] or LOOKS.suit end
+		else base = (kind == "cop" and not e.swat and LOOKS.cop) or LOOKS[e.look] or LOOKS.suit end
 		local fem = base.fem == true
 		local tier = type(e.look) == "table" and e.look.tier or nil
 		local neon = (kind == "civ" and tier == "kitsch") and NEONS[floor(seed * 5) % 5 + 1] or nil
@@ -78,6 +81,11 @@ return function(G)
 			fit.trim = Color3.new(0.04, 0.88, 1); fit.stripe = true; fit.hairStyle = "Buzzed"
 			fit.acc.cap = Color3.new(0.04, 0.07, 0.16); fit.acc.visor = Color3.new(0.04, 0.88, 1)
 			if r(29) < 0.45 then fit.acc.mask = Color3.new(0.04, 0.05, 0.08) end
+			if e.army then
+				fit.trim = Color3.new(0.3, 0.36, 0.2); fit.stripe = false; fit.acc.cap = Color3.new(0.2, 0.25, 0.14); fit.acc.visor = nil; fit.acc.mask = nil
+			elseif e.swat then -- black armour, a helmet with a red visor, every face covered
+				fit.trim = Color3.new(1, 0.12, 0.16); fit.acc.cap = Color3.new(0.03, 0.03, 0.04); fit.acc.visor = Color3.new(1, 0.12, 0.16); fit.acc.mask = Color3.new(0.03, 0.03, 0.04)
+			end
 		else -- the crowd
 			if neon and r(19) < 0.48 then fit.acc[r(17) < 0.55 and "visor" or "optics"] = neon
 			elseif r(29) < 0.22 then fit.acc.glasses = Color3.new(0.02, 0.02, 0.03) end

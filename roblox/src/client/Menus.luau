@@ -51,6 +51,7 @@ return function(G, gui)
 		"Z T G B Y  or  6–0  tattoo spells        U  first person",
 		"M  map        J  journal        Tab  next contract        Backspace  give up a job",
 		"K  save        O  tutorial on/off        I  skip a lesson        P  pause        [ ]  mouse speed",
+		"A weapon's own number again puts it away.   On a touch screen: left thumb walks, right thumb looks, buttons for the rest.",
 	}, "\n")
 
 	-- ------------------------------------------------------------ title
@@ -140,6 +141,12 @@ return function(G, gui)
 		end
 		listPage("shop", "黒猫  KURONEKO ARMS", "\"Everything fell off the back of a boat. Don't ask which boat.\"", rows, function(id) G.buy(id); Menus.shop(done) end, done)
 	end
+	function Menus.fixer(done)
+		local f = G.nearFixer() or G.pois.fixers[1]
+		local rows, n, total = G.hitList()
+		local sub = #rows == 0 and "\"That was the last of them. There is nobody left on my list.\"" or ("\"Three names at a time. Cross them off and I find you three more.\"   " .. n .. " of " .. total .. " done")
+		listPage("fixer", "殺  " .. string.upper(f.name) .. "  —  HIT LIST", sub, rows, function(id) if G.takeHit(id) then done() else Menus.fixer(done) end end, done)
+	end
 	function Menus.ink(done)
 		listPage("ink", "彫  THE NEEDLE", "Ink that carries a spell. Five can be bound to keys at once.", G.inkList(), function(id) G.inkAct(id); Menus.ink(done) end, done)
 	end
@@ -220,8 +227,9 @@ return function(G, gui)
 			return f
 		end
 		for _, q in G.quests do if q.state == "open" then pin(q.x, q.y, hex(G.QKIND[q.type][1]), 6) end end
-		for _, k in G.pois.ink do pin(k.x, k.y, hex("#b08aff"), 8, "彫") end
-		pin(G.pois.shop.x, G.pois.shop.y, Color3.fromRGB(0, 240, 255), 8, "黒猫 arms")
+		for _, k in G.pois.ink do pin(k.x, k.y, hex("#b08aff"), 8, "彫 tattoo") end
+		for _, k in G.pois.fixers do pin(k.x, k.y, hex("#ff3d6e"), 8, "殺 hit list") end
+		pin(G.pois.shop.x, G.pois.shop.y, Color3.fromRGB(0, 240, 255), 8, "銃 gun shop")
 		pin(G.pois.safehouse.x, G.pois.safehouse.y, Color3.fromRGB(140, 230, 150), 8, "safehouse")
 		for i, c in G.contracts do if not c.done then pin(c.def.x, c.def.y, GOLD, i == G.tracked and 12 or 9, c.def.name) end end
 		local o = G.objective()

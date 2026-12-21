@@ -20,7 +20,7 @@ return function(G)
 		if not list then return nil end
 		local out = {}
 		for i, n in list do
-			local o = pick(n, { "x", "y", "hp", "ang", "dead", "ko", "mark", "look" })
+			local o = pick(n, { "x", "y", "hp", "ang", "dead", "ko", "mark", "look", "sniper", "base", "arc", "role" })
 			o.wps = {}
 			for j, w in n.wps or {} do o.wps[j] = { x = w.x, y = w.y, wait = w.wait or 0 } end
 			out[i] = o
@@ -62,7 +62,7 @@ return function(G)
 	local function restoreGroup(list, quest)
 		local out = {}
 		for i, o in list do
-			local n = G.makeNpc("guard", o.x, o.y, { hp = o.hp, ang = o.ang, dead = o.dead, ko = o.ko, mark = o.mark, look = o.look, wps = o.wps, quest = quest, speed = 32 })
+			local n = G.makeNpc("guard", o.x, o.y, { hp = o.hp, ang = o.ang, dead = o.dead, ko = o.ko, mark = o.mark, look = o.look, wps = o.wps, quest = quest, speed = 32, sniper = o.sniper, base = o.base, arc = o.arc, role = o.role, lock = o.sniper and 0 or nil })
 			if n.dead then n.state = "dead" else table.insert(G.npcs, n) end
 			out[i] = n
 		end
@@ -95,8 +95,9 @@ return function(G)
 					c.done = s[1] == true; c.clean = s[2] == true; c.paid = s[3] or 0; c.alerted = s[4] == true
 					-- Matched by place in the roster.
 					local saved = d.sites and d.sites[i]
-					if saved and #saved == #c.roster then
+					if saved and #saved <= #c.roster then -- (a save from before a site was given more men has fewer: the new ones start fresh)
 						for j, n in c.roster do
+							if not saved[j] then break end
 							for _, k in siteFields do if saved[j][k] ~= nil then n[k] = saved[j][k] end end
 							if n.dead then n.state = "dead"; n.path = nil; n.torch = false; n.hidden = true end -- (long cold: nobody is going to find them now)
 						end
@@ -126,7 +127,7 @@ return function(G)
 				G.active = q
 				q.state = "active"; q.step = a.step or 1; q.t = a.t or 0
 				if a.group then q.mob = restoreGroup(a.group, q.id) end
-				if q.type == "bounty" then q.npc = q.mob[1] end
+				if q.type == "bounty" or q.type == "hit" then q.npc = q.mob[1] end
 				if a.car then q.car = restoreCar(a.car, q.id) end
 			end
 			if d.driving then

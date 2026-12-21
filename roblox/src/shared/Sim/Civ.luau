@@ -200,14 +200,18 @@ return function(G)
 		if add ~= 0 then -- several calls about one crime count once
 			if G.time - (G.police.lastAdd or -99) < 6 then add = 0 else G.police.lastAdd = G.time end
 		end
-		G.heat = math.min(5, math.max(minHeat, G.heat + add))
+		G.heat = math.max(G.heat, math.min(5, math.max(minHeat, G.heat + add))) -- (five at most by anybody's word: the sixth is earned)
 		G.police.target = { x = x, y = y }; G.police.unseenT = 0
 		if before == 0 then G.msg("The police have been called."); G.sfx.siren(); G.police.spawnT = 1.5 end
+		if before == 1 and G.heat >= 2 then G.msg("They have stopped asking. Officers will shoot.", 4) end
+		if before < 3 and G.heat >= 3 then G.msg("特殊部隊  —  SWAT is on its way: armoured, and better shots.", 5); G.police.spawnT = math.min(G.police.spawnT, 2) end
+		if before < 4 and G.heat >= 4 then G.msg("Every unit in the city is on you, and the helicopters have guns.", 5) end
+		if before < 5 and G.heat >= 5 then G.msg("射殺命令  —  Shoot on sight. Nobody walks away from this.", 6) end
 		if G.heat > G.stats.maxHeat then G.stats.maxHeat = G.heat end
 	end
 	function G.clearHeat(quiet)
 		if G.heat > 0 and not quiet then G.msg("You lost them.") end
-		G.heat = 0; G.police.unseenT = 0; table.clear(G.witnesses)
+		G.heat = 0; G.police.unseenT = 0; G.police.fiveT = 0; G.police.chaseT = 0; table.clear(G.witnesses)
 	end
 	-- A call with no name in it: somebody heard shots, or found a body, and could not say who. Nobody is wanted for it. The
 	-- police come and look all the same, and whoever they then see with a weapon out, or standing over the body, they have
@@ -243,6 +247,8 @@ return function(G)
 			local told = false
 			for _, w in G.witnesses do if not w.dead then told = true; break end end
 			if not told then for _, c in G.cars do if c.mode == "police" and c.saw and c.cops > 0 then told = true; break end end end -- (officers still in their car have seen her too)
+			if not told then for _, H in G.helis do if H.saw and not H.down then told = true; break end end end -- (and so has a crew overhead)
+			if not told then for _, T in G.tanks do if T.sees then told = true; break end end end
 			if not told then G.msg("No one is left who saw you. The police have nothing.", 5); G.clearHeat(true)
 			elseif P.unseenT > evadeLimit() then G.clearHeat()
 			else
@@ -250,9 +256,25 @@ return function(G)
 				local cops = 0
 				for _, n in G.npcs do if n.kind == "cop" and not n.dead and not n.post then cops += 1 end end
 				for _, c in G.cars do if c.mode == "police" then cops += 2 end end
-				if P.spawnT <= 0 and cops < G.heat * 2 then P.spawnT = math.max(2.5, 7 - G.heat); G.spawnPoliceCar() end
+				-- One star is a single car come to take her in. Two, and more come and they shoot. From three every other car
+				-- is a SWAT van; at five all of them; at six they are army lorries.
+				if P.spawnT <= 0 and cops < ({ 2, 6, 10, 14, 20, 26 })[G.heat] then
+					P.spawnT = math.max(1.6, 7 - G.heat * 1.1)
+					P.vans = (P.vans or 0) + 1
+					G.spawnPoliceCar(nil, G.heat >= 3 and (G.heat >= 5 or P.vans % 2 == 0), G.heat >= 6)
+				end
+				-- A minute of five stars and still alive: the police hand it to the army.
+				if G.heat == 5 then
+					P.fiveT = (P.fiveT or 0) + dt
+					if P.fiveT >= 60 then
+						G.heat = 6; G.heatBreak = G.time; P.spawnT = 1; G.stats.maxHeat = 6
+						G.banner = { title = "戒厳令  MARTIAL LAW", sub = "The police have handed you to the army. Tanks, jets, gunships. Run.", t = 7 }
+						G.sfx.siren(); G.sfx.thunder()
+					end
+				end
 			end
 		end
+		G.updateAir(dt)
 		-- population upkeep, once a second: move far-away pedestrians near the player, clear distant bodies
 		tick -= dt
 		if tick > 0 then return end

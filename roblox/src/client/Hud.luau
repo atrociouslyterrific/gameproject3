@@ -8,6 +8,7 @@
 --   the middle    crosshair, hit ticks, who is noticing her and from where, the marker to follow, words, banners
 local Draw = require(script.Parent.Draw)
 local Ui = require(script.Parent.Ui)
+local Icons = require(script.Parent.Icons)
 local S, arr = Draw.S, Draw.arr
 local hex = Ui.hex
 
@@ -154,6 +155,20 @@ return function(G, gui)
 	local witTag = tag(heat, "目 WITNESSES", 9, 66, GOLD, "left", 70, 9)
 	local witVal = tag(heat, "", 92, 66, GOLD, "right", 24, 10)
 	local heatWas, STARDIM = -1, hex("#456073")
+	-- The sixth level: the five stars crack, split down the middle and fall away, and what is left is the army's mark.
+	local halves, cracks = {}, {}
+	for i = 1, 5 do
+		local sx, sy = 16 + (i - 1) * 17, 31
+		local l = frame(heat, sx - 9, sy - 11, 9, 22, DARK, 1); l.ClipsDescendants = true
+		local r = frame(heat, sx, sy - 11, 9, 22, DARK, 1); r.ClipsDescendants = true
+		local tl = text(l, "★", 9, 11, 17, RED, "center", 18); local tr = text(r, "★", 0, 11, 17, RED, "center", 18)
+		l.Visible = false; r.Visible = false
+		halves[i] = { l = l, r = r, tl = tl, tr = tr, x = sx, y = sy }
+		local c = frame(heat, sx, sy, 2, 0, PAPER); c.AnchorPoint = Vector2.new(0.5, 0.5); c.Rotation = 14; c.Visible = false
+		cracks[i] = c
+	end
+	local armyTag = text(heat, "軍  ARMY", 51, 31, 17, RED, "center", 96); armyTag.Visible = false
+	local breakOn = false
 
 	-- ------------------------------------------------------------ the story, and the job in hand
 	local trk = panel(TR, MAP, 166, 222, 109, GOLD)
@@ -200,19 +215,66 @@ return function(G, gui)
 		if icons[key] then return icons[key] end
 		local f = frame(foot, 32, 33, 1, 1, DARK, 1); f.Visible = false
 		local list = {}
-		local function r(a, b, w, h) list[#list + 1] = frame(f, a, b, w, h, CYAN) end
+		local function r(a, b, w, h) local q = frame(f, a, b, w, h, CYAN); list[#list + 1] = q; return q end
 		local function line(x0, y0, x1, y1, w)
 			local dx, dy = x1 - x0, y1 - y0
 			local l = frame(f, (x0 + x1) / 2, (y0 + y1) / 2, math.sqrt(dx * dx + dy * dy), w, CYAN)
 			l.AnchorPoint = Vector2.new(0.5, 0.5); l.Rotation = math.deg(math.atan2(dy, dx)); list[#list + 1] = l
 		end
+		local function guard(x0, x1, y0, y1) line(x0, y0, x0, y1, 1.2); line(x0, y1, x1, y1, 1.2); line(x1, y1, x1 + 1, y0, 1.2); line((x0 + x1) / 2, y0, (x0 + x1) / 2 - 0.8, y0 + 3.2, 1.3) end -- trigger guard, and the trigger in it
 		if id == "katana" or id == "odachi" then
-			local L = id == "odachi" and 62 or 46
-			line(18, 2, 18 + L * 0.55, -0.6, 2.2); line(18 + L * 0.55, -0.6, 18 + L, -5, 2.2); line(0, 3, 15, 2, 3.4); r(15, -2, 2.5, 8)
-		elseif id == "pistol" then r(4, -4, 24, 6); r(5, 2, 8, 12); r(14, 2, 6, 2); if sil then r(28, -3.5, 18, 5) end
-		elseif id == "smg" then r(6, -4, 30, 8); r(36, -2, 10, 3); r(8, 4, 7, 10); r(20, 4, 6, 15); r(-8, -3, 14, 3); r(-9, -3, 3, 9); if sil then r(46, -3.5, 20, 6) end
-		elseif id == "shotgun" then r(8, -3, 60, 3.5); r(22, 1.5, 40, 3); r(34, 0.5, 14, 5.5); r(6, -3, 18, 8); line(-14, 6, 6, 1, 8)
-		else r(14, -2, 56, 2.6); r(4, -2, 26, 7); r(8, -8, 24, 4); r(11, -4, 2.5, 2); r(26, -4, 2.5, 2); line(-16, 6, 4, 1.5, 8); if sil then r(70, -3, 16, 4.6) end end
+			local L = id == "odachi" and 66 or 50
+			r(-3, 2.4, 2.6, 5)                                                           -- pommel
+			line(-1, 5, 15, 2.6, 4.2)                                                    -- the wrapped hilt
+			for i = 0, 3 do line(1 + i * 3.6, 6.6 - i * 0.55, 3 + i * 3.6, 2.6 - i * 0.55, 0.9) end
+			r(15.2, -3.8, 2.4, 11)                                                       -- guard
+			r(17.6, -0.4, 3, 4.6)                                                        -- collar
+			line(20, 1.6, 20 + L * 0.4, -0.2, 2.8); line(20 + L * 0.4, -0.2, 20 + L * 0.75, -3.2, 2.5); line(20 + L * 0.75, -3.2, 20 + L * 0.95, -6.4, 2) -- the blade, curving up
+			line(20 + L * 0.95, -6.4, 20 + L, -8, 1.2)                                   -- its point
+			line(22, 4.2, 20 + L * 0.4, 2.4, 0.8); line(20 + L * 0.4, 2.4, 20 + L * 0.75, -0.6, 0.8) -- the edge, a hair's breadth below
+		elseif id == "pistol" then
+			r(4, -5.5, 26, 5.5); r(30, -4.2, 2.4, 2.8)                                   -- slide, and the muzzle
+			r(4.5, -7, 2, 1.6); r(27, -7, 1.6, 1.6)                                      -- sights
+			line(4, -4.6, 1.6, -2.2, 2)                                                  -- hammer
+			r(6, 0.6, 21, 2.6)                                                           -- frame
+			line(10.5, 3, 7, 15.5, 7.4); r(4, 14.4, 7.6, 1.8)                            -- grip, and the magazine's foot
+			guard(14.5, 20, 3.2, 8.4)
+			for i = 0, 2 do r(7 + i * 1.8, -4.6, 0.8, 3.6).BackgroundTransparency = 0 end
+			if sil then r(32.4, -5.2, 19, 4.8); r(51.4, -4.2, 1.4, 2.8) end
+		elseif id == "smg" then
+			r(6, -5, 28, 7.4)                                                            -- receiver
+			r(34, -3.6, 12, 4.4); r(46, -2.6, 3, 2.4)                                    -- barrel shroud, muzzle
+			for i = 0, 3 do r(36 + i * 2.6, -5, 1.2, 1.2) end                            -- vents along it
+			r(10, -6.8, 18, 1.6); r(8, -8.6, 2, 2); r(42, -6.4, 1.6, 3)                  -- rail and sights
+			line(23, 2.4, 20.5, 18, 5.8)                                                 -- the long magazine
+			line(11.5, 2.4, 8.5, 12.5, 5.6)                                              -- grip
+			guard(13.5, 18.5, 2.6, 7.4)
+			line(6, -3, -10, -3, 2); line(-10, -3, -10, 6.5, 2.4); line(-10, 6.5, -3, 2.2, 1.5) -- the wire stock
+			line(38, 1, 37, 6.5, 3)                                                      -- fore grip
+			if sil then r(49, -4.8, 21, 6.4) end
+		elseif id == "shotgun" then
+			r(10, -4.4, 60, 2.8); r(70, -5, 2, 4)                                        -- barrel
+			r(24, -0.8, 44, 2.8)                                                         -- the tube under it
+			r(35, -1.8, 17, 5.6); for i = 0, 4 do r(37 + i * 2.8, 4, 1.2, 1.2) end       -- the pump, ribbed
+			r(6, -5, 20, 8.6)                                                            -- receiver
+			r(12, -1.4, 8, 2.2)                                                          -- the port
+			line(6.5, -0.6, -12, 5.2, 7.6); r(-16.5, 0.6, 3.2, 10)                       -- stock and butt
+			line(9, 4, 6.5, 10, 4.2)
+			guard(11.5, 17, 3.8, 8.6)
+			r(68.5, -6, 1.6, 1.6)
+		else
+			r(30, -2.6, 46, 2.4); r(76, -3.6, 5, 4.4)                                    -- barrel, and its brake
+			r(28, -3.8, 22, 6)                                                           -- fore-end
+			r(6, -4.2, 24, 8.4)                                                          -- receiver
+			line(23, 4.2, 21, 13, 5.2)                                                   -- magazine
+			r(11, -10.6, 22, 3.8); r(31.5, -11.6, 4.6, 5.8); r(7, -11.2, 4.4, 5.2)      -- the scope: tube, objective, eyepiece
+			r(14, -6.8, 2, 2.8); r(27, -6.8, 2, 2.8); r(20, -12.6, 3, 2)                 -- its mounts, and the turret
+			line(6.5, 0, -11, 4.4, 7); r(-16, -1.4, 3.6, 10.6); r(-9, -3.6, 13, 2.6)     -- stock, butt, cheek rest
+			line(10.5, 4.2, 7.5, 12, 4.6)
+			guard(12.5, 18, 4.2, 9)
+			line(47, 2.2, 43, 12.5, 1.3); line(49, 2.2, 53.5, 12.5, 1.3)                 -- bipod
+			if sil then r(81, -4, 17, 5.2) end
+		end
 		icons[key] = { f = f, list = list, col = CYAN }
 		return icons[key]
 	end
@@ -231,7 +293,8 @@ return function(G, gui)
 	local slots = {}
 	for i = 1, 5 do
 		local f, accent = panel(BL, 16 + (i - 1) * 56, MY, 53, 60, DIM, 7)
-		local glyph = text(f, "", 27, 30, 25, PAPER, "center", 50)
+		local icon = Icons.new(f, 9, 9, 36)
+		local glyph = text(f, "", 11, 52, 11, PAPER, "center", 16)
 		local fill = Instance.new("Frame") -- the cooldown: it drains from the top
 		fill.AnchorPoint = Vector2.new(0, 1); fill.Position = UDim2.new(0, 0, 1, -1); fill.Size = UDim2.new(1, 0, 0, 0); fill.BackgroundColor3 = Color3.fromRGB(85, 4, 29); fill.BackgroundTransparency = 0.22; fill.BorderSizePixel = 0
 		fill.Parent = f
@@ -241,7 +304,7 @@ return function(G, gui)
 		local dash = tag(f, "—", 27, 32, DIM, "center", 30, 15)
 		local key = frame(f, 5, 3, 16, 14, DIM)
 		local keyTag = tag(key, G.spellKeys[i], 8, 7, hex("#03101c"), "center", 14, 11); keyTag.TextStrokeTransparency = 1
-		slots[i] = { f = f, accent = accent, glyph = glyph, fill = fill, cd = cdTag, ki = kiTag, dash = dash, key = key, id = false, col = DIM, h = -1 }
+		slots[i] = { f = f, accent = accent, glyph = glyph, icon = icon, fill = fill, cd = cdTag, ki = kiTag, dash = dash, key = key, id = false, col = DIM, h = -1 }
 	end
 
 	-- ------------------------------------------------------------ the middle of the glass
@@ -420,7 +483,37 @@ return function(G, gui)
 			for _, o in { evadeTag, witTag, witVal } do o.Visible = hn > 0 end
 		end
 		evadeBar(hn > 0 and G.evadeFrac() or 0)
-		for i = 1, 5 do stars[i].TextColor3 = i <= hn and ((floor(t * 3) + i - 1) % 2 == 1 and BLUE or RED) or STARDIM end
+		if hn >= 6 then
+			local bt = G.time - (G.heatBreak or -99)
+			breakOn = true
+			heatHead.Text = "戒厳令 // MARTIAL LAW"
+			for i = 1, 5 do
+				local st = bt - (i - 1) * 0.09 -- one after another, left to right
+				local hv, c = halves[i], cracks[i]
+				if st < 0 then stars[i].Visible = true; stars[i].TextColor3 = RED; hv.l.Visible = false; hv.r.Visible = false; c.Visible = false
+				elseif st < 0.45 then -- it shakes, whitens, and a crack runs down it
+					stars[i].Visible = true; stars[i].TextColor3 = (floor(st * 30) % 2 == 0) and PAPER or RED
+					stars[i].Position = UDim2.fromOffset(hv.x + math.sin(st * 90) * 1.5, hv.y + math.cos(st * 70) * 1)
+					c.Visible = true; c.Size = UDim2.fromOffset(2, 20 * st / 0.45)
+				elseif st < 1.5 then -- and the two halves fall apart
+					local u = st - 0.45
+					stars[i].Visible = false; c.Visible = false
+					hv.l.Visible = true; hv.r.Visible = true
+					hv.l.Position = UDim2.fromOffset(hv.x - 9 - u * 22, hv.y - 11 - u * 26 + u * u * 95)
+					hv.r.Position = UDim2.fromOffset(hv.x + u * 22, hv.y - 11 - u * 18 + u * u * 95)
+					hv.tl.TextTransparency = u; hv.tr.TextTransparency = u
+				else stars[i].Visible = false; hv.l.Visible = false; hv.r.Visible = false; c.Visible = false end
+			end
+			armyTag.Visible = bt > 1.3
+			armyTag.TextColor3 = (floor(t * 4) % 2 == 0) and RED or PAPER
+			armyTag.TextSize = bt < 1.7 and 17 + (1.7 - math.max(1.3, bt)) * 30 or 17
+		else
+			if breakOn then
+				breakOn = false; armyTag.Visible = false; heatHead.Text = "熱 // HEAT"
+				for i = 1, 5 do stars[i].Visible = true; stars[i].Position = UDim2.fromOffset(halves[i].x, halves[i].y); halves[i].l.Visible = false; halves[i].r.Visible = false; cracks[i].Visible = false end
+			end
+			for i = 1, 5 do stars[i].TextColor3 = i <= hn and ((floor(t * 3) + i - 1) % 2 == 1 and BLUE or RED) or STARDIM end
+		end
 		if hn > 0 then local wn, away = G.witnessCount(); C.text(witVal, wn .. (away and "+" or "")) end -- how many who saw her are alive and in reach (+: and somebody who is not)
 
 		-- the story and the job
@@ -501,9 +594,11 @@ return function(G, gui)
 				if sl.id ~= (id or false) then
 					sl.id = id or false
 					sl.glyph.Text = tt and tt.jp or ""; if tt then sl.glyph.TextColor3 = hex(tt.c) end
+					sl.icon.set(tt and tt.id or false, tt and hex(tt.c) or DIM)
 					sl.ki.Text = tt and tostring(tt.ki) or ""; sl.dash.Visible = tt == nil
 				end
 				if sl.col ~= col then sl.col = col; sl.accent(col); sl.key.BackgroundColor3 = col; sl.glyph.TextTransparency = ready and 0 or 0.45 end
+				sl.icon.fade((tt and not ready) and 0.6 or 0)
 				local hgt = (tt and cd > 0) and floor(58 * cd / tt.cd) or 0
 				if hgt ~= sl.h then sl.h = hgt; sl.fill.Size = UDim2.new(1, 0, 0, hgt); sl.fill.Visible = hgt > 0 end
 				C.text(sl.cd, (tt and cd > 0) and string.format(cd < 3 and "%.1f" or "%.0f", cd) or "")
@@ -560,7 +655,7 @@ return function(G, gui)
 		if focus and best then
 			local g, col = best.g, best.col
 			local civ, cop = g.kind == "civ", g.kind == "cop"
-			local name = g.kind == "target" and g.site and g.site.def.name or g.mark and (G.active and G.active.title or "Bounty") or cop and "Officer" or civ and "Citizen" or "Guard"
+			local name = g.kind == "target" and g.site and g.site.def.name or g.mark and (G.active and G.active.title or "Bounty") or g.fixer and g.fixer.name or g.sniper and "Marksman" or g.role == "heavy" and "Heavy" or g.role == "elite" and "Lieutenant" or g.army and "Soldier" or g.swat and "SWAT" or cop and "Officer" or civ and "Citizen" or "Guard"
 			local stt = g.state == "alert" and "ALERT" or (not civ and G.hostile(g)) and ((g.state or "") .. " // HOSTILE") or (g.state or "")
 			local sm = (W - 1024) / 2
 			local left, top = (best.x > W / 2 and 290 or 572) + sm, ((best.y < H / 2 or G.banner) and 369 or 196) + (H - 640) / 2

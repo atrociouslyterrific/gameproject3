@@ -93,7 +93,7 @@ local function build(AssetService, data, name, info, pass)
 			mp.TextureContent = Content.fromObject(img)
 			mp.Anchored = true; mp.CanCollide = false; mp.CanQuery = false; mp.CanTouch = false; mp.CastShadow = false
 			local name = gi == 1 and "body" or grp[1].name
-			mp.Material = Enum.Material.SmoothPlastic; mp.Color = Color3.new(1, 1, 1); mp.Name = name
+			mp.Material = Enum.Material.Metal; mp.Color = Color3.new(0.5, 0.52, 0.58); mp.Name = name -- (the colour map is pale, lit for the original's shader: tinted down to gunmetal)
 			parts[#parts + 1] = { name = name, template = mp, size = size, centre = centre }
 			task.wait()
 		end

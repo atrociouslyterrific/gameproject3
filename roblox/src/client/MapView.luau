@@ -128,6 +128,11 @@ return function(G)
 		end
 		sq(G.pois.shop.x, G.pois.shop.y, CYAN, big and 4 or 3)
 		sq(G.pois.safehouse.x, G.pois.safehouse.y, GREEN, big and 4 or 3)
+		for _, k in G.pois.fixers do if big or G.hypot(k.x - p.x, k.y - p.y) < 1100 then sq(k.x, k.y, Color3.fromRGB(255, 61, 110), big and 4 or 3) end end -- hit lists
+		for _, h in G.helis do local x, y = put(h.x, h.y); P.text("✚", x, y, 13, Color3.fromRGB(255, 90, 90)) end
+		for _, k in G.tanks do local x, y = put(k.x, k.y); P.rect(x, y, 7, 7, Color3.fromRGB(150, 190, 90)) end
+		for _, s in G.strikes do local x, y = put(s.x, s.y); P.text("✕", x, y, 12, Color3.fromRGB(255, 40, 40)) end
+		for _, n in G.npcs do if n.sniper and not n.dead and n.laser and G.hypot(n.x - p.x, n.y - p.y) < 1100 then local x, y = put(n.x, n.y); P.text("狙", x, y, 9, Color3.fromRGB(255, 40, 50)) end end
 		for _, k in G.pois.ink do if big or G.hypot(k.x - p.x, k.y - p.y) < 1100 then sq(k.x, k.y, PURPLE, big and 4 or 3) end end -- tattoo parlours
 		for _, q in G.quests do -- open jobs (the radar only shows the ones in range)
 			if q.state == "open" and (big or G.hypot(q.x - p.x, q.y - p.y) <= 1100) then

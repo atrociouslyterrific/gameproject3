@@ -6,7 +6,7 @@ return function(G)
 	local hypot, dist = G.hypot, G.dist
 	local function round(v) return floor(v + 0.5) end
 	-- side jobs: colour on the map, and what the marker is called
-	local KIND = { bounty = { "#ff5a5a", "Bounty" }, gang = { "#ff9a3c", "Hideout" }, courier = { "#7fe08f", "Courier run" }, car = { "#5ab4ff", "Car wanted" }, race = { "#f2e25a", "Street race" }, run = { "#c58aff", "Foot race" }, view = { "#e8e8f0", "Lookout" }, charm = { "#ff8ac8", "Charm" } }
+	local KIND = { bounty = { "#ff5a5a", "Bounty" }, gang = { "#ff9a3c", "Hideout" }, courier = { "#7fe08f", "Courier run" }, car = { "#5ab4ff", "Car wanted" }, race = { "#f2e25a", "Street race" }, run = { "#c58aff", "Foot race" }, view = { "#e8e8f0", "Lookout" }, charm = { "#ff8ac8", "Charm" }, hit = { "#ff3d6e", "Hit" } }
 	G.QKIND = KIND
 	G.quests = {}; G.active = nil; G.main = { steps = {}, i = 1 }
 	local function startable(q) return q.state == "open" and q.type ~= "view" and q.type ~= "charm" end
@@ -100,6 +100,15 @@ return function(G)
 			end
 			used[#used + 1] = q
 		end
+		-- The hit lists: names a fixer hands over, three at a time, each better kept than the last. Not on the street: only
+		-- a fixer gives them out (state "list"). Added last, with their own dice, so every older id stays where it was.
+		local hr = G.rng(4242)
+		local WHO = { "Aizawa the bookmaker", "Dr Minobe", "Fat Hasegawa", "Sergeant Ueda", "Kurata of the docks", "The Sparrow", "Judge Nishioka", "Yanagi the fence", "Brother Tetsu", "Madam Ibuki", "Commissioner Ōba", "The Accountant" }
+		for k = 0, 11 do
+			local tier = floor(k / 3) + 1
+			local c = town[floor(hr() * #town) + 1]
+			Q[#Q + 1] = { id = "hit" .. k, type = "hit", state = "list", x = c.x, y = c.y, tx = c.x, ty = c.y, title = "Hit: " .. WHO[k + 1], who = WHO[k + 1], tier = tier, guards = tier, snipers = ({ 0, 1, 2, 3 })[tier], pay = 14000 + k * 4500 }
+		end
 		return Q
 	end
 	local function story() -- the main quest: the five contracts, with errands in the wider city between them
@@ -111,11 +120,11 @@ return function(G)
 			{ type = "goto", at = G.pois.ink[1], title = "The needle", text = "Horikawa, the tattoo master in a Hanamachi back alley, owes you a favour. His ink is not ordinary ink.", pay = 0, say = "The snake goes on under your sleeve, and something in it moves. Press Z to loose it.", grant = "hebi" },
 			{ type = "goto", at = at(6, 1), title = "The informant", text = "A clerk in Shin-Kagerō sells names. Find him under the towers, east of the old town.", pay = 4000, say = "He slides a list across the bench. Four names left." },
 			con(2),
-			{ type = "kill", at = at(11, 3), n = 5, title = "The counting house", grant = "ryu", text = "The clan washes its money through a yard at Rinkai Port. Leave nobody to count it.", pay = 15000, say = "The yard is quiet. The money will not move tonight." },
+			{ type = "kill", at = at(11, 3), n = 5, sn = 2, title = "The counting house", grant = "ryu", text = "The clan washes its money through a yard at Rinkai Port. Marksmen watch the ways in: put them out first, and leave nobody to count it.", pay = 15000, say = "The yard is quiet. The money will not move tonight." },
 			con(3),
 			{ type = "goto", at = at(11, 8), title = "The dead drop", text = "The club kept a second ledger. It is buried at a marker deep in Kitsune Woods, far to the south-east.", pay = 6000, say = "Wax paper, a ledger, and the name of a ship." },
 			con(4),
-			{ type = "kill", at = at(3, 8), n = 6, title = "The convoy", grant = "hoo", text = "The oyabun's guns are waiting at a farm in Inaka, south across the harbour. Take the men guarding them.", pay = 20000, say = "Crates of rifles, and nobody left to carry them." },
+			{ type = "kill", at = at(3, 8), n = 6, sn = 3, title = "The convoy", grant = "hoo", text = "The oyabun's guns are waiting at a farm in Inaka, south across the harbour. Take the men guarding them, marksmen and all.", pay = 20000, say = "Crates of rifles, and nobody left to carry them." },
 			con(5),
 			{ type = "goto", at = at(13, 10), title = "One last flower", text = "It is done. Walk out to the far shore, beyond the woods, and leave the camellia there.", ends = true },
 		}
@@ -133,8 +142,25 @@ return function(G)
 				if G.free(x, y, 11) then break end
 			end
 			local mn = G.makeNpc("guard", x, y, { wps = { { x = x, y = y, wait = 3 + k }, { x = at.x, y = at.y, wait = 2 } }, quest = tag, speed = 32 })
-			if lead and k == 0 then mn.look = "red"; mn.mark = true end
+			if lead and k == 0 then mn.look = "red"; mn.mark = true
+			elseif n >= 3 and k == 1 then mn.role = "heavy"; mn.hp = 190; mn.speed = 30
+			elseif n >= 4 and k == 2 then mn.role = "elite"; mn.hp = 130 end
 			table.insert(G.npcs, mn); out[#out + 1] = mn
+		end
+		return out
+	end
+	local function marksmen(at, n, tag) -- snipers round a spot, each looking outward over the way in
+		local out = {}
+		for _ = 1, n do
+			local x, y, a = at.x, at.y, 0
+			for _ = 1, 60 do
+				a = random() * 6.283
+				local d = 80 + random() * 130
+				x = at.x + cos(a) * d; y = at.y + sin(a) * d
+				if G.free(x, y, 11) and G.los(x, y, x + cos(a) * 220, y + sin(a) * 220) then break end
+			end
+			local g = G.makeSniper(x, y, a, 0.85, { quest = tag })
+			table.insert(G.npcs, g); out[#out + 1] = g
 		end
 		return out
 	end
@@ -152,7 +178,7 @@ return function(G)
 	function G.questFail(why)
 		local q = G.active
 		if not q then return end
-		drop(q); q.state = "open"; q.step = 1; G.active = nil; G.msg(why .. "  The job is still on offer.", 4); G.sfx.empty(); G.save()
+		drop(q); q.state = q.type == "hit" and "list" or "open"; q.step = 1; G.active = nil; G.msg(why .. "  The job is still on offer.", 4); G.sfx.empty(); G.save()
 	end
 	local function finish(q)
 		for _, n in q.mob or {} do if not n.dead then n.quest = nil; n.stray = true end end -- a dead mark's men do not vanish with the job: they stay until you are well away
@@ -163,7 +189,8 @@ return function(G)
 	function G.objective()
 		local q, s = G.active, G.main.steps[G.main.i]
 		if q then
-			if q.type == "bounty" then
+			if q.type == "bounty" or q.type == "hit" then
+				for _, n in q.mob or {} do if n.sniper and not n.dead then return { x = n.x, y = n.y, label = "狙", col = "#ff2030" } end end -- the marksmen first
 				if q.npc and not q.npc.dead then return { x = q.npc.x, y = q.npc.y, label = "標的", col = KIND.bounty[1] } end
 				return { x = q.tx, y = q.ty, label = "標的", col = KIND.bounty[1] }
 			end
@@ -187,6 +214,46 @@ return function(G)
 		end
 		return best
 	end
+	-- ------------------------------------------------------------ fixers and their hit lists
+	function G.nearFixer()
+		local p = G.player
+		for _, f in G.pois.fixers do if dist(f, p) < 64 then return f end end
+		return nil
+	end
+	G.openFixer = G.openFixer or function() end
+	-- What a fixer has to offer: the next three names, as rows for the menu.
+	function G.hitList()
+		local rows, done, total = {}, 0, 0
+		for _, q in G.quests do
+			if q.type == "hit" then
+				total += 1
+				if q.state == "done" then done += 1
+				elseif #rows < 3 then
+					local far = floor(dist(q, G.player) / 32 + 0.5)
+					rows[#rows + 1] = {
+						id = q.id, name = q.who .. "   " .. string.rep("★", q.tier), right = "¥" .. G.fmt(q.pay), btn = q.state == "active" and "Taken" or "Take", on = G.active == nil,
+						desc = q.guards .. (q.guards == 1 and " bodyguard" or " bodyguards") .. (q.snipers > 0 and ("  ·  " .. q.snipers .. (q.snipers == 1 and " marksman" or " marksmen") .. " to put out first") or "") .. "  ·  " .. far .. " m away",
+					}
+				end
+			end
+		end
+		return rows, done, total
+	end
+	function G.takeHit(id)
+		if G.active then G.msg("Finish the job you have first.", 3); return false end
+		for _, q in G.quests do
+			if q.id == id and q.type == "hit" and q.state == "list" then
+				G.active = q; q.state = "active"; q.step = 1; q.t = 0; G.sfx.target()
+				q.mob = mob({ x = q.tx, y = q.ty }, 1 + q.guards, q.id, true); q.npc = q.mob[1]
+				for _, g in marksmen({ x = q.tx, y = q.ty }, q.snipers, q.id) do q.mob[#q.mob + 1] = g end
+				G.msg(q.snipers > 0 and "The name is yours. Marksmen are covering them: follow the red lines back, and put those out first." or "The name is yours. Follow the marker.", 6)
+				G.save()
+				return true
+			end
+		end
+		return false
+	end
+
 	function G.questPrompt()
 		local q = G.questNear()
 		if not q then return "" end
@@ -217,7 +284,10 @@ return function(G)
 			if s.type == "contract" then done = G.contracts[s.i].done
 			elseif s.type == "goto" then done = dist(p, s.at) < 50 and p.z < 12
 			else
-				if not s.mob and dist(p, s.at) < 800 then s.mob = mob(s.at, s.n, "main" .. M.i) end
+				if not s.mob and dist(p, s.at) < 800 then
+					s.mob = mob(s.at, s.n, "main" .. M.i)
+					for _, g in marksmen(s.at, s.sn or 0, "main" .. M.i) do s.mob[#s.mob + 1] = g end
+				end
 				if s.mob then done = true; for _, n in s.mob do if not n.dead then done = false; break end end end
 			end
 			if done then
@@ -239,6 +309,10 @@ return function(G)
 		if q then
 			if q.time then q.t -= dt; if q.t <= 0 then return G.questFail("Out of time.") end end
 			if q.type == "bounty" then if q.npc.dead then finish(q) end
+			elseif q.type == "hit" then
+				local all = q.npc.dead
+				for _, n in q.mob do if n.sniper and not n.dead then all = false; break end end
+				if all then finish(q) elseif q.npc.dead and not q.told then q.told = true; G.msg("The name is crossed off. The marksmen still have to go.", 4) end
 			elseif q.type == "gang" then
 				local all = true
 				for _, n in q.mob do if not n.dead then all = false; break end end
@@ -272,6 +346,11 @@ return function(G)
 		for _, k in G.pois.ink do -- parlours get a shaft of light like the jobs do
 			if math.abs(k.x - p.x) < 900 and math.abs(k.y - p.y) < 900 then out[#out + 1] = { k.x, k.y, 0, 70, "#b08aff" } end
 		end
+		for _, k in G.pois.fixers do
+			if math.abs(k.x - p.x) < 900 and math.abs(k.y - p.y) < 900 then out[#out + 1] = { k.x, k.y, 0, 70, "#ff3d6e" } end
+		end
+		local sh = G.pois.shop
+		if math.abs(sh.x - p.x) < 900 and math.abs(sh.y - p.y) < 900 then out[#out + 1] = { sh.x, sh.y, 0, 70, "#3cdcff" } end
 		return out
 	end
 end

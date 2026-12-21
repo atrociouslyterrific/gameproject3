@@ -11,7 +11,7 @@ local function req(inst)
 	if inst == sim then
 		return function(g)
 			G = g
-			for _, n in { "World", "City", "Sites", "Heights", "Npc", "Civ", "Vehicles", "Street", "Player", "Quests", "Magic", "Tutorial", "Saves" } do (require("../src/shared/Sim/" .. n) :: any)(g) end
+			for _, n in { "World", "City", "Sites", "Heights", "Npc", "Civ", "Vehicles", "Army", "Street", "Player", "Quests", "Magic", "Tutorial", "Saves" } do (require("../src/shared/Sim/" .. n) :: any)(g) end
 			return g
 		end
 	end
