@@ -202,7 +202,7 @@
       sample(CLIP[o.fingers.clip], o.fingers.t || 0, false, qb, hb);
       blend(qa, qb, 1, J.index_01_l, J.thumb_04_leaf_l + 1);
       // Keep some extension in the trigger finger while the others close.
-      blend(qa, qb, o.fingers.trigger ? 0.46 : 1, J.index_01_r, J.middle_01_r);
+      blend(qa, qb, o.trigger ? 0.46 : 1, J.index_01_r, J.middle_01_r);
       blend(qa, qb, 1, J.middle_01_r, J.thumb_04_leaf_r + 1);
     }
     const t = fig.t, c = fig.corr, hs = o.hip ? model(o.hip) : [0, 0, 0];
@@ -240,6 +240,24 @@
           }
         }
       }
+    }
+    if (o.trigger) {
+      // Guide the first joint past the frame. Solve the two remaining
+      // links to the trigger pad without stretching the fingertip.
+      const target = (v, hand = J.hand_r) => {
+        const wrist = pos(hand);
+        return model(v).map((d,i) => wrist[i] + d / bs[i]);
+      };
+      const knuckle = pos(J.index_01_r);
+      turn(J.index_01_r, arc(norm(sub(pos(J.index_02_r),knuckle)), norm(sub(target(o.triggerGuide),knuckle))));
+      fk(J.index_02_r, J.index_04_leaf_r + 1);
+      if (o.supportThumb) {
+        const tip = pos(J.thumb_04_leaf_l);
+        const rest = target(o.supportThumb, J.hand_l).map((v,i) => v + (tip[i]-v)*o.release);
+        reach(J.thumb_02_l, J.thumb_03_l, J.thumb_04_leaf_l, rest, model(o.thumb[1]), J.thumb_04_leaf_l);
+      }
+      reach(J.index_02_r, J.index_03_r, J.index_04_leaf_r, target(o.trigger), model(o.point[1]), J.index_04_leaf_r);
+      reach(J.thumb_02_r, J.thumb_03_r, J.thumb_04_leaf_r, target(o.thumbRest), model(o.thumb[1]), J.thumb_04_leaf_r);
     }
     if (o.feet) for (let k = 0; k < 2; k++) if (o.feet[k]) { const a = k ? J.thigh_r : J.thigh_l; reach(a, a + 1, a + 2, model(o.feet[k]), [0, 0.2, 1], a + 4); }
     skin(st.bones, fig.ibm, F);

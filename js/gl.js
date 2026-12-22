@@ -617,6 +617,7 @@ void main(){
   const WEAP_FS = `#version 300 es
 precision highp float;
 in vec3 vPos; in vec3 vNor; in vec2 vUV; in vec4 vCol; in float vEm; in vec3 vObj; in float vGloss;
+uniform mat4 uModel;
 uniform sampler2D uTex, uLM, uNorm, uORM;
 uniform vec3 uEye, uCamR, uCamU, uCamF; uniform vec2 uWorld; uniform float uClip, uTime, uFlash, uUsePBR, uOutdoors;
 uniform vec4 uLP[${MAXL}]; uniform vec3 uLC[${MAXL}]; uniform int uLN;
@@ -642,7 +643,7 @@ vec3 pbrSpec(vec3 n, vec3 v, vec3 l, float rough, vec3 F0){
   return D * G * F / max(4.0 * nl * nv, 0.004) * nl;
 }
 vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN){
-  vec3 dp1 = dFdx(p), dp2 = dFdy(p);
+  vec3 dp1 = mat3(uModel) * dFdx(p), dp2 = mat3(uModel) * dFdy(p);
   vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
   vec3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
   vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
@@ -657,6 +658,7 @@ void main(){
   vec3 base = (uUsePBR > 0.5 ? pow(max(tex.rgb, vec3(0.0)), vec3(2.2)) : tex.rgb) * vCol.rgb;
   vec3 N = normalize(vNor), dir = vPos - uEye; float dist = max(length(dir), 0.001); vec3 V = -dir / dist;
   if (dot(N, V) < 0.0) N = -N;
+  vec3 variation = fwidth(N);
   float ao = 1.0, rough = 0.45, metal = 0.0;
   if (uUsePBR > 0.5) {
     vec3 orm = texture(uORM, vUV).rgb;
@@ -664,7 +666,9 @@ void main(){
     rough = clamp(orm.g, 0.10, 0.92);
     metal = clamp(orm.b, 0.0, 1.0);
     vec3 mapN = texture(uNorm, vUV).rgb * 2.0 - 1.0;
-    if (dot(mapN.xy, mapN.xy) > 1e-5) N = perturbNormal(N, vPos, vUV, normalize(vec3(mapN.xy * 0.85, max(mapN.z, 0.25))));
+    // Evaluate derivatives uniformly. Local coordinates keep the tangent
+    // frame stable even when the player is far from the world origin.
+    N = perturbNormal(N, vObj, vUV, vec3(mapN.xy * 0.22, max(mapN.z, 0.72)));
   } else {
     bool isSteel = vGloss > 0.25 && vGloss < 0.5;
     bool isPoly = vGloss > 0.05 && vGloss <= 0.25;
@@ -672,11 +676,15 @@ void main(){
     rough = isSteel ? 0.26 : isPoly ? 0.68 : 0.36;
   }
   // Fine brushed-metal grain along barrel axis + smooth continuous rain clearcoat outdoors (no high-freq aliasing)
-  float brush = noise(vec2(vObj.x * 12.0, vObj.y * 190.0 + vObj.z * 155.0));
+  float footprint = length(fwidth(vObj));
+  float brush = mix(0.5, noise(vec2(vObj.x * 7.0, vObj.y * 46.0 + vObj.z * 39.0)),
+                    1.0 - smoothstep(0.012, 0.045, footprint));
   if (metal > 0.4) { base *= 0.90 + 0.20 * brush; rough = clamp(rough + (brush - 0.5) * 0.06, 0.12, 0.85); }
-  rough *= mix(1.0, 0.84, uOutdoors * smoothstep(0.25, 0.85, N.y));
-  vec3 F0 = mix(vec3(0.04), max(base * 1.55, vec3(0.075, 0.085, 0.105)), metal);
-  vec3 diffAlb = base * (1.0 - metal * 0.92);
+  rough *= mix(1.0, 0.90, uOutdoors * smoothstep(0.25, 0.85, N.y));
+  // Broaden highlights on subpixel bevels and rough, brushed surfaces.
+  rough = clamp(max(rough, 0.34) + min(0.22, dot(variation,variation)*0.30), 0.0, 0.95);
+  vec3 F0 = mix(vec3(0.04), clamp(base * 1.15, vec3(0.075, 0.085, 0.105), vec3(0.54)), metal);
+  vec3 diffAlb = base * (1.0 - metal * 0.80);
   vec3 lm = texture(uLM, vPos.xz / uWorld).rgb;
   vec3 rv = reflect(-V, N);
   float nv = max(dot(N, V), 0.002);
@@ -685,14 +693,14 @@ void main(){
   // 1) Streetlight environment IBL (sleek dark metal catching crisp neon horizon reflections)
   vec3 envStreet = texture(uLM, (vPos.xz + rv.xz * 95.0) / uWorld).rgb;
   vec3 envSky = sky(rv) * 1.9 + vec3(0.05, 0.08, 0.14) * smoothstep(-0.2, 0.75, rv.y) + vec3(0.015, 0.09, 0.14) * exp(-abs(rv.y) * 6.0);
-  vec3 envCol = mix(envStreet * 1.40 + envSky, (lm * 0.75 + vec3(0.035, 0.05, 0.08)), rough * 0.75);
+  vec3 envCol = mix(envStreet * 0.78 + envSky, (lm * 0.75 + vec3(0.035, 0.05, 0.08)), rough * 0.75);
   vec3 c = diffAlb * (vec3(0.038, 0.052, 0.082) + lm * 1.25 + vec3(0.42, 0.50, 0.70) * uFlash) * ao;
   c += envCol * Fenv * (0.26 + 0.88 * (1.0 - rough)) * mix(0.28, 1.0, ao);
 
   // 2) Dominant local street-light key (directional neon chamfer glint)
   vec3 stLit, stDir = towardsLightW(vPos, rv, stLit);
-  vec3 keyCol = stLit * 1.85 + vec3(0.07, 0.10, 0.16);
-  c += (diffAlb * max(dot(N, stDir), 0.0) * 0.318 + pbrSpec(N, V, stDir, rough, F0) * 1.45) * keyCol * ao;
+  vec3 keyCol = stLit * 1.22 + vec3(0.07, 0.10, 0.16);
+  c += (diffAlb * max(dot(N, stDir), 0.0) * 0.318 + pbrSpec(N, V, stDir, rough, F0) * 0.78) * keyCol * ao;
 
   // 3) Sculpted 3-point viewmodel rim/key lights (carves bevels & serrations sharply even in dark alleys)
   vec3 rimDir = normalize(-uCamR * 0.68 + uCamU * 0.68 - uCamF * 0.28);
@@ -710,6 +718,11 @@ void main(){
     float nl = max(dot(N, ld), 0.0);
     c += uLC[i] * (a * a) * (diffAlb * (0.20 + 0.80 * nl) * 0.42 + pbrSpec(N, V, ld, rough, F0) * 1.35);
   }
+  // Broad cool bounce keeps dark anodized surfaces separate from the grip.
+  // Roll off only reflected light, before adding the illuminated markings.
+  float top = 0.5 + 0.5 * dot(N, uCamU);
+  c += (0.32 + top) * (vec3(0.024,0.036,0.055) + base * 0.16) * ao;
+  c *= 1.0 / (1.0 + 1.55 * max(c.r,max(c.g,c.b)));
   // Controlled crisp emissive accents (charge rails, tritium sights, ammo strips)
   float glow = (1.0 - tex.a) * 1.85;
   c += base * max(vEm, 0.0) + pow(max(tex.rgb, vec3(0.0)), vec3(1.2)) * glow;

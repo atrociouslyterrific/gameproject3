@@ -252,9 +252,17 @@
     if (sa <= 0.2 || sa >= 0.56) return 0;
     return -1.55 * Math.pow(Math.sin(Math.PI * ((sa - 0.2) / 0.36)), 1.35);
   }
+  // The support hand and the magazine follow the same travel during a reload.
+  function magazineOffset(e, id) {
+    if (e.reloadT <= 0 || id === 'shotgun') return 0;
+    const u = clamp(1 - e.reloadT / G.WEAPONS[id].reload, 0, 1);
+    if (u <= 0.08 || u >= 0.86) return 0;
+    return -2.35 * (u < 0.44 ? ease((u - 0.08) / 0.36) : u < 0.58 ? 1 : 1 - ease((u - 0.58) / 0.28));
+  }
   const weapDraws = [], vmDraws = [];
   function gun(id, sil, fine, isFP = false, outdoors = 1) {
     const W = G.Weapons && G.Weapons.get && G.Weapons.get(id);
+    let panelShift = 0;
     if (W) {
       const dst = isFP ? vmDraws : weapDraws, p = G.player;
       const matOf = (dx = 0, dy = 0, dz = 0) => new Float32Array([
@@ -280,12 +288,8 @@
         } else if (id === 'rifle') {
           if (sa > 0.28 && sa < 0.68) slideX = -0.85 * Math.sin(Math.PI * ((sa - 0.28) / 0.4));
         }
-        if (p.reloadT > 0 && id !== 'shotgun') {
-          const ru = clamp(1 - p.reloadT / G.WEAPONS[id].reload, 0, 1);
-          if (ru > 0.08 && ru < 0.86) {
-            magY = ru < 0.44 ? -2.35 * ease((ru - 0.08) / 0.36) : ru < 0.58 ? -2.35 : -2.35 * (1 - ease((ru - 0.58) / 0.28));
-          }
-        }
+        magY = magazineOffset(p, id);
+        if (id === 'pistol') panelShift = slideX;
       }
       pushPart(W.parts.body);
       pushPart(W.parts.slide, slideX, 0, 0);
@@ -309,7 +313,7 @@
     const B = isFP ? vmO : O;
     const frac = clamp(G.player.mag[id] / G.WEAPONS[id].mag, 0, 1);
     const color = frac <= 0.25 ? CYBER_R : frac <= 0.5 ? CYBER_O : CYBER_C;
-    const ap = weapAnchor(id, 'ammoPanel', ammoPanel[id]), ax = ap[0] - 0.015, ay = ap[1];
+    const ap = weapAnchor(id, 'ammoPanel', ammoPanel[id]), ax = ap[0] + panelShift - 0.015, ay = ap[1];
     for (let i = 0; i < 5; i++) {
       const on = frac > i / 5, z = (i - 2) * 0.072;
       B.col(on || !frac ? color : BLUED, on ? 1.75 : !frac ? 0.35 : 0.05);
@@ -320,20 +324,23 @@
     if (sg) {
       const a = sg[0], h = sg[1], cRet = G.aiming ? CYBER_C : CYBER_R, emRet = G.aiming ? 2.3 : 1.15;
       B.col(cRet, emRet);
-      const dotR = (id === 'rifle' ? 0.011 : 0.014) * gS, sc = gp(a, h);
+      const dotR = (id === 'rifle' ? 0.017 : 0.015) * gS, sc = gp(a, h);
       B.ball(sc[0], sc[1], sc[2], 0, dotR, 0, dotR, 0, 0, 0, 0, dotR, 6, 3);
-      const rad = id === 'rifle' ? 0.145 : 0.072;
+      // Centre each opening on a cardinal axis. Keep the strokes wide
+      // enough to survive the viewmodel projection at the far sight.
+      const rad = id === 'rifle' ? 0.145 : 0.072, stroke = (id === 'rifle' ? 0.009 : 0.008) * gS;
       for (let i = 0; i < 16; i++) {
         if (i % 4 === 0) continue;
-        const p0 = gp(a, h + rad * Math.sin((TAU * i) / 16), rad * Math.cos((TAU * i) / 16));
-        const p1 = gp(a, h + rad * Math.sin((TAU * (i + 1)) / 16), rad * Math.cos((TAU * (i + 1)) / 16));
-        B.tube(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.005 * gS, 0.005 * gS, 3);
+        const start = TAU * (i - 0.5) / 16, end = TAU * (i + 0.5) / 16;
+        const p0 = gp(a, h + rad * Math.sin(start), rad * Math.cos(start));
+        const p1 = gp(a, h + rad * Math.sin(end), rad * Math.cos(end));
+        B.tube(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], stroke, stroke, 4);
       }
-      if (id === 'rifle') { // fine Kiroshi mil-dot sniper stadia inside the hollow scope bore
+      if (id === 'rifle') { // fine stadia inside the hollow scope bore
         const stadia = [[0, 0.045, 0, 0.24], [0, -0.045, 0, -0.24], [0.045, 0, 0.24, 0], [-0.045, 0, -0.24, 0]];
         for (const [y0, z0, y1, z1] of stadia) {
           const p0 = gp(a, h + y0, z0), p1 = gp(a, h + y1, z1);
-          B.tube(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.004 * gS, 0.004 * gS, 3);
+          B.tube(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.007 * gS, 0.007 * gS, 4);
         }
       }
     }
@@ -666,6 +673,7 @@
     // (cam.zoom creeps up on 1 and never arrives), so that the sight is on the middle of the screen by the time the drawn
     // crosshair has faded out (hud.js), and stays there.
     const zs = Math.min(1, cam.zoom / 0.82), zm = zs * zs * (3 - 2 * zs), rl = !melee && e.reloadT > 0 ? Math.sin(Math.PI * clamp(1 - e.reloadT / w.reload, 0, 1)) : 0;
+    fpS.reload = Math.min(1, rl * 1.6);
     let R, g, L = null, fast = 16 + 24 * zm;
     fpS.up += ((aim ? 1 : 0) - fpS.up) * Math.min(1, dt * 12);
     if (!melee && dt > 0) {
@@ -679,14 +687,22 @@
     else if (wid === 'pistol') { // framed cleanly for the undistorted dedicated viewmodel FOV, zeroed dead-center on ADS
       R = mix(mix([6.35, -1.96, 1.92], [6.15, -1.68, 1.52], fpS.up), [7.85, -sAnc[1], 0], zm); g = toward(R);
     } else {
-      const hip = wid === 'smg' ? [6.65, -1.86, 2.02] : wid === 'shotgun' ? [6.75, -1.86, 2.08] : [6.65, -1.98, 2.12];
-      const upR = wid === 'smg' ? [6.55, -1.78, 1.72] : wid === 'shotgun' ? [6.65, -1.78, 1.78] : [6.55, -1.88, 1.82];
-      const adsX = wid === 'smg' ? 7.55 : wid === 'shotgun' ? 7.45 : 7.25;
+      const hip = wid === 'smg' ? [6.65, -1.86, 2.02] : wid === 'shotgun' ? [6.18, -1.77, 1.97] : [6.65, -1.98, 2.12];
+      const upR = wid === 'smg' ? [6.55, -1.78, 1.72] : wid === 'shotgun' ? [6.18, -1.72, 1.66] : [6.55, -1.88, 1.82];
+      const adsX = wid === 'smg' ? 7.55 : wid === 'shotgun' ? 6.45 : 7.25;
       R = mix(mix(hip, upR, fpS.up), [adsX, -sAnc[1], 0], zm); g = toward(R);
       const fg = weapAnchor(wid, 'foregrip', wid === 'smg' ? [2.04, -0.78, 0] : wid === 'shotgun' ? [6.0, 0.08, 0] : [4.8, 0.12, 0]);
-      L = [fg[0] + pumpOffset(e, wid), fg[1], fg[2]];
+      L = [fg[0] + pumpOffset(e, wid) - (wid === 'shotgun' ? 0.24 : 0), fg[1], fg[2]];
     }
-    if (rl) { R = [R[0], R[1] - 1.5 * rl, R[2]]; g = [g[0], g[1] + 0.45 * rl, g[2] - 0.3 * rl]; L = [0.3, -1.5, -0.2]; } // reloading: the muzzle comes up and the other hand goes to the magazine
+    if (rl) {
+      // Cant the gun across the view so the magazine stays in frame.
+      R = [R[0] + 0.45 * rl, R[1] + 1.05 * rl, R[2] + 0.25 * rl];
+      g = [g[0], g[1] + 0.19 * rl, g[2] - 0.42 * rl];
+      const mag = magazineOffset(e, wid);
+      if (wid === 'pistol') L = [-0.27, -0.93 + mag - 3 * (1-fpS.reload), 0];
+      else if (wid === 'smg') L = [2.1, -1.08 + mag, 0];
+      else L = mix(L, wid === 'rifle' ? [2.68, -0.84 + mag, 0] : [1.5, -0.40, -0.21], fpS.reload);
+    }
     { // her stride sways it, and when she stands still her breathing does, slowly (neither once it is up at her eye)
       const still = 1 - Math.min(1, e._amt), br = G.time * 1.9, loose = 1 - zm;
       R = [R[0], R[1] + (Math.sin(e._ph * 2) * 0.1 * e._amt + Math.sin(br) * 0.045 * still) * loose, R[2] + (Math.cos(e._ph) * 0.14 * e._amt + Math.sin(br * 0.5 + 1) * 0.03 * still) * loose];
@@ -706,7 +722,7 @@
     const kz = rc ? rc.posZ : 0, kp = rc ? rc.pitchKick : 0, ky = rc ? rc.yawKick : 0;
     fpS.Rk = [fpS.R[0] - kz, fpS.R[1] + sp * 4 + kp * 0.8, fpS.R[2] - sy * 5 + ky * 0.6];
     fpS.gk = melee ? fpS.g : [fpS.g[0], fpS.g[1] + sp * 0.4 + kp, fpS.g[2] - sy * 0.5 + ky];
-    fpS.roll = (rc ? rc.rollKick : 0) + sy * 0.9;
+    fpS.roll = (rc ? rc.rollKick : 0) + sy * 0.9 - (wid === 'pistol' ? 0.71 * rl : 0);
     return L;
   }
 
@@ -982,12 +998,17 @@
         return { wrist:add(add(point,pd,-(side ? 0.94 : 1.11)*HS),palm,-0.41*HS), pd, th };
       };
       const contact = (x,y,z) => add(add(add(T,g,x*HS),gu0,y*HS),gr0,z*HS);
+      // The short raked rifle and shotgun handles sit farther behind the trigger.
+      const longGrip = wid === 'shotgun' || wid === 'rifle';
       const right = melee ? hold(T, add(B.f,g,-0.4), g, 1)
-        : hold(contact(0.02,-0.60,0), add(g,gu0,0.22), gu0, 1);
-      const vertical = wid === 'smg' || e.reloadT > 0;
+        : hold(longGrip ? contact(-0.42,-0.54,0.11) : contact(-0.14,-0.64,0.06),
+               add(g,gu0,longGrip ? 0.16 : 0.26), gu0, 1);
+      const vertical = wid === 'smg' || wid === 'pistol';
+      const rotate = fpS.reload;
       const left = !Lg ? null : melee ? hold(contact(...Lg),right.pd,g,0)
         : vertical ? hold(contact(...Lg),g,gu0,0)
-        : hold(contact(...Lg),add(gr0,g,0.42),g,0);
+        : hold(contact(Lg[0], Lg[1] + 0.04, Lg[2] + 0.10),
+               mix(add(add(gr0,g,0.26),gu0,-0.18),g,rotate), mix(g,gu0,rotate),0);
       const TL = left?.wrist;
       let sh = need(right.wrist, M.arm[1]);
       if (TL) sh = add(sh, need(TL, add(M.arm[0], sh)));
@@ -1000,7 +1021,19 @@
       const fr = v => [v[0]*c+v[2]*s, v[1], v[2]*c-v[0]*s];
       o.point = [left && fr(left.pd), fr(right.pd)];
       o.thumb = [left && fr(left.th), fr(right.th)];
-      o.fingers = {clip:DRV.fing, t:DRV.ft, trigger:!melee};
+      o.fingers = {clip:DRV.fing, t:DRV.ft};
+      if (!melee) {
+        // The finger pad rests against the trigger, with the thumb along the
+        // opposite side of the frame. Targets stay relative to the wrist.
+        const at = (x,y,z,hand = right) => fr(contact(x,y,z).map((v,i) => (v-hand.wrist[i])/HS));
+        o.triggerGuide = at(longGrip ? 0.66 : 0.78,-0.10,0.33);
+        if (longGrip && rotate < 1) {
+          o.supportThumb = at(Lg[0]+1, 0.54, wid === 'shotgun' ? -0.48 : -0.37, left);
+          o.release = rotate;
+        }
+        o.trigger = at(wid === 'rifle' ? 0.96 : wid === 'shotgun' ? 0.78 : 0.86, -0.11, 0);
+        o.thumbRest = at(0.12,-0.19,-0.42);
+      }
       M = PE.pose(fit.st, Fm, o);
       fpHasWeap = true;
       draw = M => {
