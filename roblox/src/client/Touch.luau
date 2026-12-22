@@ -12,6 +12,7 @@ return function(G, api)
 	pcall(function() want = UIS.TouchEnabled and not UIS.MouseEnabled end)
 	function T.wanted() return want or G.forceTouch == true end
 
+	local pane
 	local gui, stickBase, stickKnob, playOnly, deadTap = nil, nil, nil, {}, nil
 	local stick, looks = nil, {} -- the touch that is the stick; the touches that turn the view
 	local CYAN, RED, GOLD, DARK = Color3.fromRGB(10, 235, 255), Color3.fromRGB(224, 34, 56), Color3.fromRGB(252, 200, 80), Color3.fromRGB(12, 14, 20)
@@ -25,19 +26,19 @@ return function(G, api)
 		b.Name = label; b.Text = label; b.Font = Enum.Font.GothamBold; b.TextScaled = true; b.TextColor3 = o.col or CYAN
 		b.BackgroundColor3 = DARK; b.BackgroundTransparency = 0.35; b.AutoButtonColor = false; b.Active = true
 		b.AnchorPoint = Vector2.new(0.5, 0.5)
-		local pad = Instance.new("UIPadding"); pad.PaddingLeft = UDim.new(0.14, 0); pad.PaddingRight = UDim.new(0.14, 0); pad.PaddingTop = UDim.new(0.3, 0); pad.PaddingBottom = UDim.new(0.3, 0); pad.Parent = b
+		local pad = Instance.new("UIPadding"); pad.PaddingLeft = UDim.new(0.08, 0); pad.PaddingRight = UDim.new(0.08, 0); pad.PaddingTop = UDim.new(0.26, 0); pad.PaddingBottom = UDim.new(0.26, 0); pad.Parent = b
 		round(b); edge(b, o.col or CYAN)
-		b.Parent = gui
+		b.Parent = pane
 		local rec = { b = b, x = x, y = y, o = o, down = false }
 		local function press(input)
 			if rec.down then return end
-			rec.down = true; b.BackgroundTransparency = 0.05
+			rec.down = true; b.BackgroundTransparency = o.over and 0.7 or 0.05
 			if o.look and input then looks[input] = true end
 			if o.fn then o.fn(true) elseif o.key then api.keyDown(o.key) end
 		end
 		local function release()
 			if not rec.down then return end
-			rec.down = false; b.BackgroundTransparency = 0.35
+			rec.down = false; b.BackgroundTransparency = o.over and 1 or 0.35
 			if o.fn then o.fn(false) elseif o.key then api.keyUp(o.key) end
 		end
 		rec.press, rec.release = press, release
@@ -51,13 +52,15 @@ return function(G, api)
 	end
 
 	local function layout()
-		local v = gui.AbsoluteSize
-		local u = math.clamp(math.min(v.X, v.Y) * 0.115, 34, 96) -- a button's width
+		if _G.TsubakiFakeView then pane.Size = UDim2.fromOffset(_G.TsubakiFakeView.X, _G.TsubakiFakeView.Y) end
+		local v = pane.AbsoluteSize
+		local u = math.clamp(math.min(v.X, v.Y) * 0.14, 40, 104) -- a button's width
 		for _, rec in T.buttons do
-			local w = u * (rec.o.big or 1)
-			rec.b.Size = UDim2.fromOffset(w, rec.o.wide and w * 0.62 or w)
-			if rec.o.top then rec.b.Position = UDim2.new(0.5, rec.x * u, 0, rec.y * u)
-			else rec.b.Position = UDim2.new(1, -rec.x * u, 1, -rec.y * u) end
+			if not rec.o.over and not rec.o.page then
+				local w = u * (rec.o.big or 1)
+				rec.b.Size = UDim2.fromOffset(w, w)
+				rec.b.Position = UDim2.new(1, -rec.x * u, 1, -rec.y * u)
+			end
 		end
 		stickBase.Size = UDim2.fromOffset(u * 2.3, u * 2.3); stickKnob.Size = UDim2.fromOffset(u, u)
 		T.u = u
@@ -67,32 +70,39 @@ return function(G, api)
 		gui = Instance.new("ScreenGui")
 		gui.Name = "TsubakiTouch"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 40; gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 		gui.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
-		stickBase = Instance.new("Frame"); stickBase.AnchorPoint = Vector2.new(0.5, 0.5); stickBase.BackgroundColor3 = DARK; stickBase.BackgroundTransparency = 0.55; stickBase.Visible = false; stickBase.Parent = gui
+		pcall(function() gui.Parent.ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor end)
+		pane = Instance.new("Frame"); pane.BackgroundTransparency = 1; pane.BorderSizePixel = 0; pane.Size = UDim2.fromScale(1, 1); pane.Parent = gui
+		stickBase = Instance.new("Frame"); stickBase.AnchorPoint = Vector2.new(0.5, 0.5); stickBase.BackgroundColor3 = DARK; stickBase.BackgroundTransparency = 0.55; stickBase.Visible = false; stickBase.Parent = pane
 		round(stickBase); edge(stickBase, CYAN)
-		stickKnob = Instance.new("Frame"); stickKnob.AnchorPoint = Vector2.new(0.5, 0.5); stickKnob.BackgroundColor3 = CYAN; stickKnob.BackgroundTransparency = 0.35; stickKnob.Visible = false; stickKnob.Parent = gui
+		stickKnob = Instance.new("Frame"); stickKnob.AnchorPoint = Vector2.new(0.5, 0.5); stickKnob.BackgroundColor3 = CYAN; stickKnob.BackgroundTransparency = 0.35; stickKnob.Visible = false; stickKnob.Parent = pane
 		round(stickKnob)
 		playOnly[#playOnly + 1] = stickBase; playOnly[#playOnly + 1] = stickKnob
-		-- the right hand: attack under the thumb, the rest in two arcs round it
-		button("ATTACK", 1.5, 1.6, { big = 1.6, col = RED, look = true, fn = function(on) api.fire(on) end })
-		button("AIM", 3.25, 1.05, { look = true, fn = function(on) if on then G.aiming = not G.aiming; T.buttons.AIM.b.BackgroundColor3 = G.aiming and CYAN or DARK; T.buttons.AIM.b.TextColor3 = G.aiming and DARK or CYAN end end })
-		button("JUMP", 0.8, 3.25, { key = K.Space })
-		button("CROUCH", 2.0, 3.35, { key = K.C })
-		button("KILL", 3.2, 2.55, { key = K.V, col = RED })
-		button("USE", 4.45, 1.2, { key = K.E, col = GOLD })
-		button("DRAW", 0.8, 4.5, { key = K.H })
-		button("SWAP", 2.0, 4.6, { fn = function(on) if on then G.actSwitch("next") end end })
-		button("RELOAD", 3.2, 3.8, { key = K.R })
-		button("DRAG", 4.45, 2.45, { key = K.F })
-		button("COIN", 5.65, 1.2, { key = K.Q })
-		button("FOCUS", 5.65, 2.45, { key = K.X })
-		-- along the top: the pages, and the five tattoos
-		button("II", -1.35, 0.5, { key = K.P, top = true, big = 0.78, col = GOLD, always = true })
-		button("MAP", -0.45, 0.5, { key = K.M, top = true, big = 0.78, col = GOLD })
-		button("LOG", 0.45, 0.5, { key = K.J, top = true, big = 0.78, col = GOLD })
-		button("VIEW", 1.35, 0.5, { key = K.U, top = true, big = 0.78 })
-		button("SKIP", 2.3, 0.5, { key = K.I, top = true, big = 0.78, col = GOLD, always = true }) -- (a lesson; shown while there is one)
+		-- the right hand: attack under the thumb, what goes with it in an arc round that, and the rest further out
+		button("ATTACK", 1.3, 1.4, { big = 1.7, col = RED, look = true, fn = function(on) api.fire(on) end })
+		button("JUMP", 0.8, 3.15, { key = K.Space })
+		button("CROUCH", 2.0, 3.0, { key = K.C })
+		button("KILL", 2.95, 2.0, { key = K.V, col = RED })
+		button("AIM", 3.05, 0.8, { gun = true, look = true, fn = function(on) if on then G.aiming = not G.aiming; T.buttons.AIM.b.BackgroundColor3 = G.aiming and CYAN or DARK; T.buttons.AIM.b.TextColor3 = G.aiming and DARK or CYAN end end })
+		button("USE", 4.25, 0.8, { key = K.E, col = GOLD })
+		button("DRAG", 4.15, 2.0, { key = K.F })
+		button("RELOAD", 3.2, 3.2, { gun = true, key = K.R })
+		button("DRAW", 0.8, 4.35, { key = K.H })
+		button("FOCUS", 2.0, 4.2, { key = K.X })
+		button("COIN", 5.4, 0.8, { key = K.Q, big = 0.85 })
+		-- under the vitals: the pages
+		button("II", 0, 0, { key = K.P, page = 1, big = 0.8, col = GOLD, always = true })
+		button("MAP", 0, 0, { key = K.M, page = 2, big = 0.8, col = GOLD })
+		button("LOG", 0, 0, { key = K.J, page = 3, big = 0.8, col = GOLD })
+		button("VIEW", 0, 0, { key = K.U, page = 4, big = 0.8 })
+		button("SKIP", 0, 0, { key = K.I, page = 5, big = 0.8, col = GOLD, always = true }) -- (a lesson; shown while there is one)
+		-- the HUD itself is the rest: a finger on a tattoo lets it go, and one on what she holds takes out the next thing
 		for i, code in { K.Z, K.T, K.G, K.B, K.Y } do
-			button("印" .. i, (i - 3) * 0.9, 1.38, { key = code, top = true, big = 0.78, col = Color3.fromRGB(255, 120, 200) })
+			local r = button("slot" .. i, 0, 0, { key = code, over = true }); r.b.Text = ""; r.b.BackgroundTransparency = 1
+			r.b:FindFirstChildOfClass("UIStroke"):Destroy()
+		end
+		do
+			local r = button("hands", 0, 0, { over = true, fn = function(on) if on then G.actSwitch("next") end end }); r.b.Text = ""; r.b.BackgroundTransparency = 1
+			r.b:FindFirstChildOfClass("UIStroke"):Destroy()
 		end
 		-- dead: a touch anywhere brings her back
 		deadTap = Instance.new("TextButton"); deadTap.Size = UDim2.fromScale(1, 1); deadTap.BackgroundTransparency = 1; deadTap.Text = "TAP TO RETURN"
@@ -105,7 +115,7 @@ return function(G, api)
 		-- thumbs on the bare screen: the stick on the left, the view on the right
 		UIS.TouchStarted:Connect(function(touch, sunk)
 			if sunk or not T.on or not api.playing() then return end
-			local v = gui.AbsoluteSize
+			local v = pane.AbsoluteSize
 			if not stick and touch.Position.X < v.X * 0.42 and touch.Position.Y > v.Y * 0.25 then
 				stick = { touch = touch, x = touch.Position.X, y = touch.Position.Y }
 				stickBase.Position = UDim2.fromOffset(stick.x, stick.y); stickKnob.Position = stickBase.Position
@@ -155,6 +165,22 @@ return function(G, api)
 			end
 		end
 		T.buttons.II.b.Visible = state == "play" or state == "pause"
+		-- the buttons that only a gun has a use for
+		local gun = playing and G.player.armed and G.player.cur ~= "katana" and G.player.cur ~= "odachi"
+		for _, rec in T.buttons do if rec.o.gun then rec.b.Visible = gun == true end end
+		-- what sits on the HUD goes where the HUD has put it
+		local R = api.rects and api.rects()
+		if R and playing then
+			local o = gui.AbsolutePosition
+			local function over(rec, f) rec.b.AnchorPoint = Vector2.zero; rec.b.Position = UDim2.fromOffset(f.AbsolutePosition.X - o.X, f.AbsolutePosition.Y - o.Y); rec.b.Size = UDim2.fromOffset(f.AbsoluteSize.X, f.AbsoluteSize.Y) end
+			for i = 1, 5 do over(T.buttons["slot" .. i], R.slots[i]) end
+			over(T.buttons.hands, R.eq)
+			local w = (T.u or 50) * 0.8
+			local x0, y0 = R.vit.AbsolutePosition.X - o.X, R.vit.AbsolutePosition.Y - o.Y + R.vit.AbsoluteSize.Y + 6
+			for _, rec in T.buttons do
+				if rec.o.page then rec.b.Size = UDim2.fromOffset(w, w * 0.72); rec.b.Position = UDim2.fromOffset(x0 + (rec.o.page - 0.5) * (w + 5), y0 + w * 0.36) end
+			end
+		end
 		deadTap.Visible = state == "dead"
 		T.buttons.SKIP.b.Visible = playing and G.tutorialView() ~= nil
 	end

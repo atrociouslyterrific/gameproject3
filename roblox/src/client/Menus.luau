@@ -51,7 +51,7 @@ return function(G, gui)
 		"Z T G B Y  or  6–0  tattoo spells        U  first person",
 		"M  map        J  journal        Tab  next contract        Backspace  give up a job",
 		"K  save        O  tutorial on/off        I  skip a lesson        P  pause        [ ]  mouse speed",
-		"A weapon's own number again puts it away.   On a touch screen: left thumb walks, right thumb looks, buttons for the rest.",
+		"A weapon's own number again puts it away.   On a touch screen: left thumb walks, right thumb looks, tap a tattoo to use it, tap your weapon to change it.",
 	}, "\n")
 
 	-- ------------------------------------------------------------ title
