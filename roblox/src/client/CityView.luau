@@ -14,6 +14,8 @@ return function(G)
 	local CH = 16
 	local CW, CHN = W // CH, H // CH -- 40 x 31 chunks
 	local RADIUS, LIGHT_RADIUS, FINE = 3, 1, 1
+	-- a phone draws a block less in every direction: it has a quarter of the machine and a screen too small to miss it
+	pcall(function() local U = game:GetService("UserInputService"); if U.TouchEnabled and not U.MouseEnabled then RADIUS = 2 end end)
 
 	local root = Instance.new("Folder"); root.Name = "Kagero"; root.Parent = workspace
 	local static = Instance.new("Folder"); static.Name = "Static"; static.Parent = root

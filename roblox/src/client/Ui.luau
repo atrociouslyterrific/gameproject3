@@ -116,7 +116,7 @@ function Ui.canvas(gui, name, order)
 	local cam = workspace.CurrentCamera
 	local vx, vy, W, H, K = 0, 0, 1024, 640, 1
 	local function fit()
-		local vp = cam.ViewportSize
+		local vp = _G.TsubakiFakeView or cam.ViewportSize -- (a test can ask for a phone's shape in a desktop window)
 		if vp.X ~= vx or vp.Y ~= vy then
 			vx, vy = vp.X, vp.Y
 			K = math.max(0.1, math.min(vy / 500, vx / 800)) -- (drawn a quarter larger than the original's, to be read in a small window)

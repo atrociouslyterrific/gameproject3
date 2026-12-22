@@ -208,6 +208,7 @@ local Touch = require(script.Touch)(G, {
 	fire = function(on) mouseDown = on; if on and state == "play" and not reading() then attack() end end,
 	look = function(dx, dy) Cam.look(dx, dy) end,
 	playing = function() return state == "play" and not reading() end,
+	rects = function() return Hud.rects end,
 })
 UserInputService.InputBegan:Connect(function(input, typing)
 	if input.UserInputType == Enum.UserInputType.Keyboard then
@@ -236,6 +237,7 @@ local inp = { mx = 0, my = 0, sneak = false, run = false, drop = false, brake = 
 local function frame(dt)
 	dt = math.min(0.05, dt)
 	local playing = state == "play" and not reading()
+	Hud.setTouch(Touch.wanted())
 	Touch.update(state, reading())
 	UserInputService.MouseBehavior = playing and Enum.MouseBehavior.LockCenter or Enum.MouseBehavior.Default
 	UserInputService.MouseIconEnabled = not playing

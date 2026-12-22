@@ -138,6 +138,6 @@ return function(G)
 		local Tt = G.tutorial
 		if not Tt.on then return nil end
 		local L = lessonAt(Tt)
-		return { n = math.min(Tt.i, #LESSONS), of = #LESSONS, kanji = L.kanji, title = L.title, text = L.text, keys = L.keys, done = Tt.ok > 0, last = L == LAST, frac = L.read and math.min(1, Tt.t / L.read) or nil }
+		return { id = L.id, n = math.min(Tt.i, #LESSONS), of = #LESSONS, kanji = L.kanji, title = L.title, text = L.text, keys = L.keys, done = Tt.ok > 0, last = L == LAST, frac = L.read and math.min(1, Tt.t / L.read) or nil }
 	end
 end

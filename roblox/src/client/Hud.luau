@@ -92,7 +92,19 @@ return function(G, gui)
 	-- ------------------------------------------------------------ the lesson in hand (js/tutorial.js), under the vitals
 	local tut, tutAccent = panel(TL, 16, 172, 296, 142, GOLD)
 	local tutHead = tag(tut, "", 14, 14, GOLD, "left", 160, 10)
-	tag(tut, "[I] SKIP  [O] END", 284, 14, DIM, "right", 118, 9)
+	local tutSkip = tag(tut, "[I] SKIP  [O] END", 284, 14, DIM, "right", 118, 9)
+	-- the same lessons, said for thumbs
+	local THUMBS = {
+		look = { "Drag", "Drag a thumb on the right of the screen to look about you." },
+		move = { "Left thumb", "Put a thumb down on the left of the screen and push: that is your stick. Pushed right out, you run: it is fast, and it is heard from much further off." },
+		crouch = { "CROUCH", "CROUCH puts you down, and again stands you up. Crouched you make no sound, you are harder to see, and anything low will hide you. Creep a few steps." },
+		weapon = { "DRAW · tap the weapon", "DRAW takes your weapon out and puts it away. Tap the weapon panel at the bottom to change it. ATTACK strikes or fires; with a gun out, AIM steadies it. People run from a drawn weapon and some ring the police. Draw it, then put it away." },
+		coin = { "COIN", "Hold COIN to see where a coin will land, and let go to throw it. Whoever hears it walks over to look, and is not looking at you." },
+		focus = { "FOCUS", "FOCUS: for a few seconds you see people through walls, and anyone you look at stays marked when it is over." },
+		kill = { "KILL · DRAG", "Crouched, in the dark, behind someone who has not seen you: KILL is silent and DRAG chokes them out. DRAG again drags the body. A bush, a dumpster or deep shadow against a wall hides it." },
+		map = { "MAP · LOG", "MAP opens the map and LOG the journal. The gold marker is the story. Everything else on the map is work on the side. Open the map." },
+		["end"] = { "", "Follow the gold marker for the story. Tap a tattoo at the top of the screen to use it. The Controls list is on the pause screen (II)." },
+	}
 	local tutTitle = text(tut, "", 14, 35, 15, GOLD, "left", 268)
 	local tutText = wrap(tut, "", 14, 55, 268, 11, 5)
 	local tutKeys = tag(tut, "", 14, 131, CYAN, "left", 268, 10)
@@ -318,7 +330,7 @@ return function(G, gui)
 	local prompt = panel(BM, CX - 100, 558, 200, 32, CYAN)
 	local promptBar = prompt:FindFirstChildOfClass("UIStroke")
 	local promptT = text(prompt, "", 100, 16, 13, PAPER, "center", 320)
-	local promptW = 0
+	local promptW, promptY = 0, 558
 	local scanCorners = Ui.corners(MID, CYAN)
 	local scanTag = tag(MID, "視 // SCAN", CX, CY - 50, CYAN, "center", 100)
 	local card, cardAccent = panel(world, 0, 0, 162, 70, CYAN)
@@ -375,6 +387,26 @@ return function(G, gui)
 	-- ------------------------------------------------------------ every frame
 	local tick, pulseCol = 0, hex("#ff0a1e")
 	function Hud.show(on) if sg.Enabled ~= on then sg.Enabled = on end end
+	-- On a phone the thumbs own the bottom corners and there is half the room: the story and the job in hand go (the
+	-- marker in the world says where), what she holds moves to the middle of the bottom edge, and the tattoos go to the
+	-- top, where a finger can reach them without covering her. Touch lays its buttons out round these (Hud.rects).
+	Hud.rects = { vit = vit, eq = eq, slots = {} }
+	for i = 1, 5 do Hud.rects.slots[i] = slots[i].f end
+	local touchUi = false
+	function Hud.setTouch(on)
+		if touchUi == on then return end
+		touchUi = on
+		TL.Position = UDim2.new(0, 0, 0, on and 70 or 40); tutSkip.Text = on and "SKIP ABOVE" or "[I] SKIP  [O] END" -- (clear of Roblox's own two buttons)
+		trk.Position = UDim2.fromOffset(MAP, on and -4000 or 166); job.Position = UDim2.fromOffset(MAP, on and -4000 or 280)
+		eq.Parent = on and BM or BR; eq.Position = UDim2.fromOffset(on and CX - 190 or EX, on and EY + 6 or EY)
+		promptY = on and 484 or 558; promptW = -1; prompt.Position = UDim2.fromOffset(prompt.Position.X.Offset, promptY)
+		ink.Parent = on and TM or BL; ink.Position = UDim2.fromOffset(on and CX - 139 or 16, on and 12 or MY - 30)
+		onTag.Parent = on and TM or BL; onTag.Position = UDim2.fromOffset(on and CX - 137 or 18, on and 110 or MY - 41)
+		for i = 1, 5 do slots[i].f.Parent = on and TM or BL; slots[i].f.Position = UDim2.fromOffset((on and CX - 139 or 16) + (i - 1) * 56, on and 40 or MY) end
+		tut.Position = UDim2.fromOffset(16, on and 196 or 172)
+		for i = 1, 3 do msgs[i].Position = UDim2.fromOffset(CX, (on and 124 or 96) + (i - 1) * (on and 17 or 21)) end
+		banner.Position = UDim2.fromOffset(CX - 228, on and 182 or 157)
+	end
 	sg.Enabled = true
 	function Hud.update(dt)
 		W, H, K = fit()
@@ -613,7 +645,8 @@ return function(G, gui)
 			tutAccent(col); tutHead.TextColor3 = col; tutTitle.TextColor3 = col
 			C.text(tutHead, tv.last and "手引き // DONE" or ("手引き // LESSON " .. tv.n .. "/" .. tv.of))
 			C.text(tutTitle, (tv.done and "✓  " or ((tv.kanji or "") .. "  ")) .. upper(tv.title))
-			C.text(tutText, tv.text or ""); C.text(tutKeys, upper(tv.keys or ""))
+			local th = touchUi and THUMBS[tv.id]
+			C.text(tutText, th and th[2] or tv.text or ""); C.text(tutKeys, upper(th and th[1] or tv.keys or ""))
 			tutBar(tv.frac or 0)
 		end
 
@@ -638,11 +671,12 @@ return function(G, gui)
 		C.show(prompt, pr ~= "")
 		if pr ~= "" then
 			local s = upper(pr)
+			if touchUi then s = string.gsub(string.gsub(s, "^E  ", "USE  "), "^F  ", "DRAG  ") end
 			C.text(promptT, s)
 			local width = min(350, (utf8.len(s) or #s) * 6.6 + 38)
 			if abs(width - promptW) > 1 then
 				promptW = width
-				prompt.Position = UDim2.fromOffset(CX - width / 2, 558); prompt.Size = UDim2.fromOffset(width, 32); promptT.Position = UDim2.fromOffset(width / 2, 16)
+				prompt.Position = UDim2.fromOffset(CX - width / 2, promptY); prompt.Size = UDim2.fromOffset(width, 32); promptT.Position = UDim2.fromOffset(width / 2, 16)
 			end
 		end
 

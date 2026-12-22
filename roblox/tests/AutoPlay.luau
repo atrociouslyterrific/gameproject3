@@ -7,7 +7,31 @@ return function(T)
 	local function scene(name, secs) warn("[Tsubaki] scene " .. name); task.wait(secs or 3) end
 	local function tap(code) T.keyDown(code); T.keyUp(code) end
 	G.touring = true -- (the tour goes on whatever window is in front)
-	if true then -- people, guards, cars, weapon icons, spells, and heat all the way up
+	if true then -- the phone: its layout with a blade, with a gun, in a lesson, and its buttons doing what they say
+		task.wait(2)
+		T.start(1, nil, true)
+		task.wait(2)
+		_G.TsubakiFakeView = Vector2.new(workspace.CurrentCamera.ViewportSize.X, math.floor(workspace.CurrentCamera.ViewportSize.X * 390 / 844))
+		G.forceTouch = true
+		local p = G.player
+		task.wait(1); scene("phone-lesson", 1)
+		G.tutorial.on = false; G.tutorialSeen = true
+		for _, id in { "hebi", "tora", "raijin" } do G.grantInk(id) end
+		p.slots = { "hebi", "tora", "raijin" }
+		task.wait(0.8); scene("phone-blade", 1)
+		T.touch.buttons.hands.press(); T.touch.buttons.hands.release(); task.wait(0.8)
+		warn("[Tsubaki] tap hands -> cur=" .. tostring(p.cur) .. " armed=" .. tostring(p.armed)); scene("phone-gun", 1)
+		p.ki = 100; T.touch.buttons.slot1.press(); T.touch.buttons.slot1.release(); task.wait(0.3)
+		warn("[Tsubaki] tap slot1 -> cd=" .. tostring(G.magic.cd.hebi))
+		T.touch.buttons.CROUCH.press(); T.touch.buttons.CROUCH.release(); task.wait(0.5)
+		warn("[Tsubaki] touch crouch -> sneak=" .. tostring(p.sneak))
+		T.touch.buttons.MAP.press(); T.touch.buttons.MAP.release(); task.wait(0.8); scene("phone-map", 1)
+		T.touch.buttons.MAP.press(); T.touch.buttons.MAP.release(); task.wait(0.4)
+		G.report(3, 0, p.x, p.y); task.wait(4); scene("phone-heat", 1)
+		warn("[Tsubaki] scene end")
+		return
+	end
+	if false then -- people, guards, cars, weapon icons, spells, and heat all the way up
 		task.wait(2)
 		T.start(1, nil, true)
 		task.wait(2)
